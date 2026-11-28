@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     app_name: str = "OpenMFP Copilot"
     environment: Literal["local", "test", "production"] = "local"
-    cors_origins: list[str] = ["http://localhost:4200"]
+    cors_origins: list[str] = ["http://localhost:5173"]
 
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = "claude-haiku-5-5"
