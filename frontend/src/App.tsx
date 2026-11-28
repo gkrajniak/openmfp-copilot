@@ -1,5 +1,6 @@
 import { type FormEvent, useReducer, useRef, useState } from 'react'
 import { askStream } from './api/ask'
+import { AnswerText } from './AnswerText'
 import { answerReducer, initialAnswer, shortHeading } from './answer'
 
 function App() {
@@ -78,11 +79,7 @@ function App() {
         <p className="text-slate-500">Thinking…</p>
       )}
 
-      {answer.text && (
-        <article className="whitespace-pre-wrap rounded-lg bg-slate-50 p-4 text-slate-900">
-          {answer.text}
-        </article>
-      )}
+      {answer.text && <AnswerText markdown={answer.text} />}
 
       {answer.error && (
         <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">
