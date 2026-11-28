@@ -6,7 +6,9 @@ from anthropic import AsyncAnthropic
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from openmfp_copilot.api import ask, health, libraries
+from openmfp_copilot.agent.graph import CopilotAgent, create_chat_model
+from openmfp_copilot.agent.retriever import DocumentChunkRetriever
+from openmfp_copilot.api import agent, ask, health, libraries
 from openmfp_copilot.config import Settings, get_settings
 from openmfp_copilot.db.session import database_sessions
 from openmfp_copilot.documents.embeddings import create_embedder
@@ -35,6 +37,16 @@ def mcp_resources(app: FastAPI, settings: Settings) -> ServerResources:
     )
 
 
+def create_copilot_agent(app: FastAPI, settings: Settings) -> CopilotAgent:
+    search = DocumentSearch(app.state.embedder, app.state.session_factory)
+    return CopilotAgent(
+        model=create_chat_model(settings),
+        retriever=DocumentChunkRetriever(search=search, k=settings.rag_top_k),
+        readmes=ReadmeReader(app.state.github_client, KNOWN_LIBRARIES),
+        libraries=KNOWN_LIBRARIES,
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     mcp_app = create_http_app(lambda: nullcontext(mcp_resources(app, settings)))
@@ -50,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.github_client = GitHubClient(github_http)
             app.state.session_factory = session_factory
             app.state.embedder = create_embedder(settings)
+            app.state.copilot_agent = create_copilot_agent(app, settings)
             async with mcp_app.router.lifespan_context(mcp_app):
                 yield
 
@@ -66,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(libraries.router)
     app.include_router(ask.router)
+    app.include_router(agent.router)
     app.router.routes.extend(mcp_app.routes)
     return app
 
