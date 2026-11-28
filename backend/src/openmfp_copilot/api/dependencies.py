@@ -5,6 +5,7 @@ from anthropic import AsyncAnthropic
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openmfp_copilot.agent.graph import CopilotAgent
 from openmfp_copilot.ask.service import AskService
 from openmfp_copilot.ask.tools import ToolExecutor
 from openmfp_copilot.config import Settings, get_settings
@@ -25,6 +26,10 @@ def get_anthropic_client(request: Request) -> AsyncAnthropic:
 
 def get_github_client(request: Request) -> GitHubClient:
     return cast(GitHubClient, request.app.state.github_client)
+
+
+def get_copilot_agent(request: Request) -> CopilotAgent:
+    return cast(CopilotAgent, request.app.state.copilot_agent)
 
 
 def get_embedder(request: Request) -> Embedder:
@@ -48,6 +53,7 @@ AnthropicClientDep = Annotated[AsyncAnthropic, Depends(get_anthropic_client)]
 GitHubClientDep = Annotated[GitHubClient, Depends(get_github_client)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 DocumentSearchDep = Annotated[DocumentSearch, Depends(get_document_search)]
+CopilotAgentDep = Annotated[CopilotAgent, Depends(get_copilot_agent)]
 
 
 def get_ask_service(

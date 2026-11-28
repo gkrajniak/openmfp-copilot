@@ -83,6 +83,13 @@ curl -s localhost:8000/ask -H 'content-type: application/json' \
 
 `POST /ask/stream` streams the answer as Server-Sent Events: first a `sources` event with the retrieved chunks (`[{"organization", "repository", "source_path", "chunk_index", "heading", "distance"}]`), then `delta` events with `{"text": "..."}` and a `tool_call` event with `{"name": "...", "input": {...}}` before each tool runs, then `done`, or `error` with `{"detail": "..."}`.
 
+`POST /agent/ask` answers the same question with a LangGraph agent instead of the hand-written loop: langchain's `create_agent` with `ChatAnthropic`, the `search_docs` tool backed by a LangChain retriever over the same chunks, and `get_readme`. It returns `{"answer", "sources", "tool_calls"}` as plain JSON (no structured `organization`/`confidence`, no streaming), so both implementations can be compared:
+
+```bash
+curl -s localhost:8000/agent/ask -H 'content-type: application/json' \
+  -d '{"question": "How do I build both server libraries?"}'
+```
+
 ```bash
 curl -sN localhost:8000/ask/stream -H 'content-type: application/json' \
   -d '{"question": "What is portal-ui-lib for?"}'
