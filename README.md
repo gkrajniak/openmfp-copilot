@@ -143,7 +143,7 @@ pnpm install
 pnpm dev                     # http://localhost:5173
 ```
 
-The page sends the question to the backend's `POST /ask/stream` (start the backend first) and shows the answer as it streams in, the tool calls Claude makes, and the retrieved sources in a collapsible list. The backend address defaults to `http://localhost:8000` and can be changed with `VITE_API_BASE_URL`. The backend must allow the page's origin in `OPENMFP_COPILOT_CORS_ORIGINS` (default `["http://localhost:5173"]`).
+The page sends the question to the backend's `POST /ask/stream` (start the backend first) and shows the answer as it streams in (rendered as GitHub-flavoured markdown with react-markdown), the tool calls Claude makes, and the retrieved sources in a collapsible list. The backend address defaults to `http://localhost:8000` and can be changed with `VITE_API_BASE_URL`. The backend must allow the page's origin in `OPENMFP_COPILOT_CORS_ORIGINS` (default `["http://localhost:5173"]`).
 
 Checks:
 
