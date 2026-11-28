@@ -105,9 +105,20 @@ The server has no language model of its own: the client (for example Claude Code
   claude mcp add openmfp-copilot -- uv --directory "$PWD/backend" run python -m openmfp_copilot.mcp_server
   ```
 
-- **Streamable HTTP**: the running backend serves it at `http://localhost:8000/mcp` (stateless, no sessions), using the clients it created at startup:
+- **Streamable HTTP**: there is no separate MCP process; the backend serves it at `http://localhost:8000/mcp` (stateless, no sessions), using the clients it created at startup. Start the backend, check the endpoint, then add it to Claude Code:
 
   ```bash
+  cd backend
+  docker compose -f ../compose.yaml up -d --wait   # PostgreSQL, used by search_docs
+  uv run fastapi dev                               # http://localhost:8000, MCP at /mcp
+
+  # in another terminal: list the tools (the answer is a Server-Sent Event)
+  curl -s http://localhost:8000/mcp \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -H 'MCP-Protocol-Version: 2025-11-25' \
+    -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}'
+
   claude mcp add --transport http openmfp-copilot-http http://localhost:8000/mcp
   ```
 
