@@ -1,46 +1,141 @@
 # OpenMFP Copilot
 
-An AI copilot for the [OpenMFP](https://github.com/openmfp) and [Platform Mesh](https://github.com/platform-mesh) libraries and portal apps.
+An AI copilot that answers developer questions about the [OpenMFP](https://github.com/openmfp) and [Platform Mesh](https://github.com/platform-mesh) libraries and portal apps, grounded in their documentation.
 
-## Roadmap
+- **Question answering with RAG**: the READMEs of the covered repositories are split into chunks, embedded with [Voyage AI](https://www.voyageai.com) and stored in PostgreSQL with [pgvector](https://github.com/pgvector/pgvector). Each question gets the closest chunks as context, and Claude can search again or read a whole README with tools.
+- **Web UI**: a React page that streams the answer as markdown, shows the tool calls and lists the sources.
+- **MCP server**: the same documentation tools for MCP clients such as Claude Code, over stdio or HTTP.
+- **Two implementations**: a hand-written tool loop on the Anthropic SDK (`/ask`) and a LangGraph agent built with LangChain (`/agent/ask`), for comparison.
 
-| Stage | Topic | Status |
-|---|---|---|
-| 1 | FastAPI backend skeleton | done |
-| 2 | LLM API: structured outputs, tool calling, streaming | done |
-| 3 | RAG with PostgreSQL + pgvector | done |
-| 4 | MCP server for OpenMFP and Platform Mesh libraries | done |
-| 5 | React frontend | done |
-| 6 | LangChain / LangGraph on the existing stack (e.g. a LangGraph agent or a LangChain retriever over pgvector) | planned |
-| 7 | UI improvements: follow-up questions (conversation), library browser with an organization/repository filter, stop and copy buttons, clearer tool-call status, example questions | planned |
+Covered repositories (organization/name, because both organizations have `portal-ui-lib`, `portal-server-lib` and `portal`): `openmfp/portal-ui-lib`, `openmfp/portal-server-lib`, `openmfp/webcomponents`, `openmfp/create-micro-frontend`, `openmfp/portal`, `platform-mesh/portal-ui-lib`, `platform-mesh/portal-server-lib`, `platform-mesh/portal`.
+
+## How it works
+
+```
+ingest (CLI)   GitHub README → split by headings → Voyage embeddings → PostgreSQL + pgvector
+
+question       embed question → 8 closest chunks → Claude (Haiku 5.5)
+                                                   ├─ search_docs  (search the chunks again)
+                                                   └─ get_readme   (read a whole README from GitHub)
+                                                 → answer + sources
+```
 
 ## Repository layout
 
 ```
-backend/      Python package (FastAPI), managed with uv
-frontend/     React app (stage 5)
-compose.yaml  Local PostgreSQL with pgvector (stage 3)
+backend/                     Python 3.14 package (FastAPI), managed with uv
+  src/openmfp_copilot/
+    api/                     HTTP endpoints
+    ask/                     /ask: Anthropic SDK tool loop, streaming
+    agent/                   /agent/ask: LangChain retriever + LangGraph agent
+    documents/               chunking, embeddings, search, ingestion
+    mcp_server/              MCP server (stdio and Streamable HTTP)
+    evals/                   retrieval eval
+  migrations/                Alembic migrations
+  evals/                     labeled eval questions
+frontend/                    React + TypeScript app (Vite, Tailwind CSS), managed with pnpm
+compose.yaml                 local PostgreSQL with pgvector
+.github/workflows/           CI for backend and frontend
 ```
 
-## Database
+## Requirements
 
-Requirements: Docker with Compose. Stage 3 stores documentation embeddings in PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension.
+- [uv](https://docs.astral.sh/uv/) (installs Python 3.14 from `backend/.python-version` if needed)
+- Docker with Compose, for PostgreSQL
+- Node.js (Vite needs 20.19+ or 22.12+; developed with 24) and [pnpm](https://pnpm.io) 12, for the frontend
+- An Anthropic API key from [platform.claude.com](https://platform.claude.com)
+- A Voyage AI API key from [dashboard.voyageai.com](https://dashboard.voyageai.com). Without a payment method on the account, Voyage allows only 3 requests per minute.
+
+## Quick start
 
 ```bash
-docker compose up -d --wait   # postgres://copilot:copilot@localhost:5432/openmfp_copilot
-docker compose down           # stop; add -v to delete the data volume
-```
+# 1. Database
+docker compose up -d --wait
 
-Migrations use [Alembic](https://alembic.sqlalchemy.org/) and read `OPENMFP_COPILOT_DATABASE_URL` (defaults to the database above):
-
-```bash
+# 2. Backend
 cd backend
-uv run alembic upgrade head                 # apply all migrations
-uv run alembic revision -m "add chunks"     # create a new migration in backend/migrations/versions
-uv run alembic downgrade -1                 # undo the last migration
+uv sync
+cp .env.example .env                              # set the two API keys
+uv run alembic upgrade head                       # create the tables
+uv run python -m openmfp_copilot.ingest           # embed and store the READMEs
+uv run fastapi dev                                # http://localhost:8000, API docs at /docs
+
+# 3. Frontend, in a second terminal
+cd frontend
+pnpm install
+pnpm dev                                          # http://localhost:5173
 ```
 
-Fill the database with the README chunks of all libraries (needs `OPENMFP_COPILOT_VOYAGE_API_KEY`). A README whose content (SHA-256) and embedding model are unchanged since the last run is skipped; a changed one replaces its chunks:
+Open http://localhost:5173 and ask, for example, "How do I build both server libraries?".
+
+## Configuration
+
+The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or the same names from `backend/.env` (see `backend/.env.example`). Settings are read at startup, so restart the backend after changing them.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OPENMFP_COPILOT_ANTHROPIC_API_KEY` | none | Claude API key; falls back to `ANTHROPIC_API_KEY` |
+| `OPENMFP_COPILOT_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Claude model |
+| `OPENMFP_COPILOT_ANTHROPIC_EFFORT` | `low` | Effort: `low`, `medium`, `high`, `xhigh` or `max` |
+| `OPENMFP_COPILOT_VOYAGE_API_KEY` | none | Voyage AI API key; falls back to `VOYAGE_API_KEY` |
+| `OPENMFP_COPILOT_VOYAGE_MODEL` | `voyage-4` | Embedding model (1024 dimensions) |
+| `OPENMFP_COPILOT_RAG_TOP_K` | `8` | Chunks retrieved per question and per `search_docs` call |
+| `OPENMFP_COPILOT_DATABASE_URL` | `postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot` | PostgreSQL connection |
+| `OPENMFP_COPILOT_CORS_ORIGINS` | `["http://localhost:5173"]` | Browser origins allowed to call the API |
+| `OPENMFP_COPILOT_ENVIRONMENT` | `local` | `local`, `test` or `production` |
+| `OPENMFP_COPILOT_APP_NAME` | `OpenMFP Copilot` | Name shown in the API docs and `/health` |
+
+The frontend calls the backend at `http://localhost:8000`; set `VITE_API_BASE_URL` to change it.
+
+The default `RAG_TOP_K` of 8 comes from the retrieval eval: with 8 chunks every labeled question got all the chunks that answer it.
+
+## API
+
+Interactive docs: http://localhost:8000/docs
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Status, app name, version and environment |
+| `GET /libraries` | Covered repositories; filter with `?organization=` and `?kind=` |
+| `GET /libraries/{organization}/{name}` | One repository |
+| `POST /libraries` | Add a repository to the list (kept in memory until restart) |
+| `POST /ask` | Answer as JSON: `{"answer", "organization", "confidence"}` (structured output) |
+| `POST /ask/stream` | The same answer as Server-Sent Events; used by the frontend |
+| `POST /agent/ask` | Answer from the LangGraph agent: `{"answer", "sources", "tool_calls"}` |
+| `POST /mcp` | MCP server over Streamable HTTP, see [MCP server](#mcp-server) |
+
+All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails.
+
+```bash
+curl -s localhost:8000/ask -H 'content-type: application/json' \
+  -d '{"question": "What is portal-ui-lib for?"}'
+
+curl -sN localhost:8000/ask/stream -H 'content-type: application/json' \
+  -d '{"question": "What is portal-ui-lib for?"}'
+
+curl -s localhost:8000/agent/ask -H 'content-type: application/json' \
+  -d '{"question": "How do I build both server libraries?"}'
+```
+
+### How a question is answered
+
+Before calling Claude, the backend embeds the question and puts the closest chunks into the prompt. Claude can then search the chunks again with the `search_docs` tool, or read a whole README from GitHub with `get_readme` (GitHub allows 60 unauthenticated requests per hour). After 5 tool rounds the request fails with "too many tool calls". If the retrieval fails (Voyage or database down), the question is answered without chunks.
+
+`/ask/stream` sends these events:
+
+| Event | Data |
+|---|---|
+| `sources` | Retrieved chunks: `[{"organization", "repository", "source_path", "chunk_index", "heading", "distance"}]` |
+| `tool_call` | `{"name", "input"}`, before each tool runs |
+| `delta` | `{"text"}`, a piece of the answer |
+| `done` | `{}` |
+| `error` | `{"detail"}` |
+
+`/ask` and `/agent/ask` use the same model, retrieval, tools, prompt and limits. `/ask` is a hand-written loop on the Anthropic SDK with structured output and streaming; `/agent/ask` uses langchain's `create_agent` (a LangGraph graph) with `ChatAnthropic` and a LangChain retriever over the same chunks.
+
+## Documentation ingestion
+
+`ingest` fetches the README of every covered repository, splits it by headings, embeds the chunks with Voyage and stores them. A README whose content (SHA-256) and embedding model did not change since the last run is skipped.
 
 ```bash
 cd backend
@@ -48,64 +143,30 @@ uv run python -m openmfp_copilot.ingest           # only new or changed READMEs
 uv run python -m openmfp_copilot.ingest --force   # re-ingest everything, e.g. after changing the chunker
 ```
 
+It exits with 1 if a repository failed; the others are still ingested.
+
 ### Retrieval eval
 
-`backend/evals/retrieval_questions.toml` lists test questions, each with the chunks that answer it, identified by heading path (the first line of a chunk, e.g. `openmfp/portal-ui-lib > Portal UI Library > Requirements`). The eval embeds every question, ranks all stored chunks, and reports for each `k` how many questions get all their expected chunks within the top `k`. Run it after ingesting, and after changing the docs, the chunker or the embedding model:
+`backend/evals/retrieval_questions.toml` lists test questions, each with the chunks that answer it, identified by heading path (the first line of a chunk, e.g. `openmfp/portal-ui-lib > Portal UI Library > Requirements`). The eval ranks all stored chunks for every question and reports how many questions get all their expected chunks within the top `k`. Run it after ingesting, and after changing the docs, the chunker or the embedding model:
 
 ```bash
 cd backend
 uv run python -m openmfp_copilot.evals.retrieval
 ```
 
-It exits with 1 when a label no longer matches any stored chunk (for example after a README heading was renamed).
+It exits with 1 when a label no longer matches any stored chunk, for example after a README heading was renamed.
 
-Tests use a separate `openmfp_copilot_test` database, which they create and migrate on their own; each test is rolled back. In CI the database tests are required.
+## MCP server
 
-## Backend
-
-Requirements: [uv](https://docs.astral.sh/uv/). uv installs the Python version from `backend/.python-version` if it is missing.
-
-```bash
-cd backend
-uv sync                      # create .venv and install dependencies
-cp .env.example .env         # then set OPENMFP_COPILOT_ANTHROPIC_API_KEY
-uv run fastapi dev           # http://localhost:8000, API docs at /docs
-```
-
-`POST /ask` calls the Claude API and needs an API key from [platform.claude.com](https://platform.claude.com). Without `OPENMFP_COPILOT_ANTHROPIC_API_KEY`, the SDK falls back to `ANTHROPIC_API_KEY`.
-
-```bash
-curl -s localhost:8000/ask -H 'content-type: application/json' \
-  -d '{"question": "What is portal-ui-lib for?"}'
-```
-
-`POST /ask` and `POST /ask/stream` use retrieval-augmented generation. Before calling Claude, the backend embeds the question and puts the `OPENMFP_COPILOT_RAG_TOP_K` (default 8) closest documentation chunks into the prompt; run the ingest command first, see [Database](#database). Claude can also search the chunks again with the `search_docs` tool, or read a whole README from GitHub with the `get_readme` tool (without a token, GitHub allows 60 requests per hour). If the retrieval fails, the question is answered without chunks.
-
-`POST /ask/stream` streams the answer as Server-Sent Events: first a `sources` event with the retrieved chunks (`[{"organization", "repository", "source_path", "chunk_index", "heading", "distance"}]`), then `delta` events with `{"text": "..."}` and a `tool_call` event with `{"name": "...", "input": {...}}` before each tool runs, then `done`, or `error` with `{"detail": "..."}`.
-
-`POST /agent/ask` answers the same question with a LangGraph agent instead of the hand-written loop: langchain's `create_agent` with `ChatAnthropic`, the `search_docs` tool backed by a LangChain retriever over the same chunks, and `get_readme`. It returns `{"answer", "sources", "tool_calls"}` as plain JSON (no structured `organization`/`confidence`, no streaming), so both implementations can be compared:
-
-```bash
-curl -s localhost:8000/agent/ask -H 'content-type: application/json' \
-  -d '{"question": "How do I build both server libraries?"}'
-```
-
-```bash
-curl -sN localhost:8000/ask/stream -H 'content-type: application/json' \
-  -d '{"question": "What is portal-ui-lib for?"}'
-```
-
-### MCP server
-
-`openmfp_copilot.mcp_server` is an [MCP](https://modelcontextprotocol.io) server with three tools, available over stdio and over Streamable HTTP:
+`openmfp_copilot.mcp_server` offers the documentation tools to MCP clients. It has no language model of its own: the client (for example Claude Code) decides when to call the tools and writes the answer.
 
 | Tool | Returns |
 |---|---|
 | `list_libraries` | The covered repositories (organization, name, kind, GitHub URL) |
-| `search_docs(query)` | The `OPENMFP_COPILOT_RAG_TOP_K` closest documentation excerpts with repository, heading path and cosine distance (needs the database with ingested chunks and the Voyage API key) |
-| `get_readme(organization, name)` | The whole README of one covered repository from GitHub |
+| `search_docs(query)` | The closest documentation excerpts with repository, heading path and cosine distance |
+| `get_readme(organization, name)` | The whole README of one covered repository |
 
-The server has no language model of its own: the client (for example Claude Code) decides when to call the tools and writes the answer. It reads `backend/.env` like the backend.
+It needs the database with ingested chunks and the API keys from `backend/.env`, like the backend.
 
 - **stdio**: the client starts the server as a subprocess. From the repository root:
 
@@ -113,53 +174,62 @@ The server has no language model of its own: the client (for example Claude Code
   claude mcp add openmfp-copilot -- uv --directory "$PWD/backend" run python -m openmfp_copilot.mcp_server
   ```
 
-- **Streamable HTTP**: there is no separate MCP process; the backend serves it at `http://localhost:8000/mcp` (stateless, no sessions), using the clients it created at startup. Start the backend, check the endpoint, then add it to Claude Code:
+- **Streamable HTTP**: the running backend serves it at `http://localhost:8000/mcp` (stateless, no separate process):
 
   ```bash
-  cd backend
-  docker compose -f ../compose.yaml up -d --wait   # PostgreSQL, used by search_docs
-  uv run fastapi dev                               # http://localhost:8000, MCP at /mcp
+  claude mcp add --transport http openmfp-copilot-http http://localhost:8000/mcp
 
-  # in another terminal: list the tools (the answer is a Server-Sent Event)
+  # check it: list the tools (the answer is a Server-Sent Event)
   curl -s http://localhost:8000/mcp \
     -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' \
     -H 'MCP-Protocol-Version: 2025-11-25' \
     -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}'
-
-  claude mcp add --transport http openmfp-copilot-http http://localhost:8000/mcp
   ```
 
   There is no authentication, so it is for local use only: requests whose `Host` or `Origin` header is not `localhost`, `127.0.0.1` or `[::1]` are rejected (421 / 403).
 
-Checks:
+## Development
+
+### Backend
 
 ```bash
-uv run pytest                # tests; database tests are skipped unless PostgreSQL is running
-uv run ruff check .          # lint
-uv run ruff format .         # format
-uv run mypy src tests        # type check (strict)
+cd backend
+uv run pytest                      # tests
+uv run ruff check .                # lint
+uv run ruff format .               # format
+uv run mypy src tests migrations   # type check (strict)
 ```
 
-## Frontend
+Database tests use a separate `openmfp_copilot_test` database on the Compose PostgreSQL, which they create and migrate on their own; each test is rolled back. When PostgreSQL is not running they are skipped locally; in CI they are required.
 
-React 19 + TypeScript single-page app built with [Vite](https://vite.dev) and styled with [Tailwind CSS](https://tailwindcss.com). Requirements: Node.js (Vite needs 20.19+ or 22.12+; developed with 24) and [pnpm](https://pnpm.io).
+Migrations use [Alembic](https://alembic.sqlalchemy.org/) and read `OPENMFP_COPILOT_DATABASE_URL`:
+
+```bash
+uv run alembic upgrade head                 # apply all migrations
+uv run alembic revision --autogenerate -m "describe the change"
+uv run alembic downgrade -1                 # undo the last migration
+```
+
+### Frontend
 
 ```bash
 cd frontend
-pnpm install
-pnpm dev                     # http://localhost:5173
+pnpm test                          # Vitest
+pnpm lint                          # oxlint
+pnpm build                         # type check (tsc -b) and production build into dist/
 ```
 
-The page sends the question to the backend's `POST /ask/stream` (start the backend first) and shows the answer as it streams in (rendered as GitHub-flavoured markdown with react-markdown), the tool calls Claude makes, and the retrieved sources in a collapsible list. The backend address defaults to `http://localhost:8000` and can be changed with `VITE_API_BASE_URL`. The backend must allow the page's origin in `OPENMFP_COPILOT_CORS_ORIGINS` (default `["http://localhost:5173"]`).
-
-Checks:
+### Database
 
 ```bash
-pnpm test                    # Vitest
-pnpm lint                    # oxlint
-pnpm build                   # type check (tsc -b) and production build into dist/
+docker compose up -d --wait   # postgres://copilot:copilot@localhost:5432/openmfp_copilot
+docker compose down           # stop; add -v to delete the data volume
 ```
+
+### CI
+
+GitHub Actions runs `.github/workflows/backend.yml` (ruff, mypy, pytest with a pgvector PostgreSQL service) on changes under `backend/`, and `.github/workflows/frontend.yml` (Vitest, oxlint, build) on changes under `frontend/`.
 
 ## License
 
