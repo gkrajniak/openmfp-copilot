@@ -87,6 +87,14 @@ curl -sN localhost:8000/ask/stream -H 'content-type: application/json' \
   -d '{"question": "What is portal-ui-lib for?"}'
 ```
 
+### MCP server
+
+`openmfp_copilot.mcp_server` is an [MCP](https://modelcontextprotocol.io) server over stdio. For now it has one tool, `list_libraries`. To use it from Claude Code, run this from the repository root:
+
+```bash
+claude mcp add openmfp-copilot -- uv --directory "$PWD/backend" run python -m openmfp_copilot.mcp_server
+```
+
 Checks:
 
 ```bash
