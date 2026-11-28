@@ -10,14 +10,14 @@ An AI copilot for the [OpenMFP](https://github.com/openmfp) and [Platform Mesh](
 | 2 | LLM API: structured outputs, tool calling, streaming | done |
 | 3 | RAG with PostgreSQL + pgvector | done |
 | 4 | MCP server for OpenMFP and Platform Mesh libraries | planned |
-| 5 | Angular frontend | planned |
+| 5 | React frontend | planned |
 | 6 | LangChain / LangGraph on the existing stack (e.g. a LangGraph agent or a LangChain retriever over pgvector) | planned |
 
 ## Repository layout
 
 ```
 backend/      Python package (FastAPI), managed with uv
-frontend/     Angular app (stage 5)
+frontend/     React app (stage 5)
 compose.yaml  Local PostgreSQL with pgvector (stage 3)
 ```
 
