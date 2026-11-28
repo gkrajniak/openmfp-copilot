@@ -1,0 +1,69 @@
+import { readSse, type SseMessage } from './sse'
+
+export interface Source {
+  organization: string
+  repository: string
+  source_path: string
+  chunk_index: number
+  heading: string
+  distance: number
+}
+
+export type AskEvent =
+  | { type: 'sources'; sources: Source[] }
+  | { type: 'tool_call'; name: string; input: Record<string, unknown> }
+  | { type: 'delta'; text: string }
+  | { type: 'done' }
+  | { type: 'error'; detail: string }
+
+export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
+
+export class AskRequestError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super(`The backend answered with status ${status}`)
+    this.status = status
+  }
+}
+
+export function toAskEvent(message: SseMessage): AskEvent | undefined {
+  const data: unknown = JSON.parse(message.data)
+  switch (message.event) {
+    case 'sources':
+      return { type: 'sources', sources: data as Source[] }
+    case 'tool_call': {
+      const call = data as { name: string; input: Record<string, unknown> }
+      return { type: 'tool_call', name: call.name, input: call.input }
+    }
+    case 'delta':
+      return { type: 'delta', text: (data as { text: string }).text }
+    case 'done':
+      return { type: 'done' }
+    case 'error':
+      return { type: 'error', detail: (data as { detail: string }).detail }
+    default:
+      return undefined
+  }
+}
+
+export async function* askStream(
+  question: string,
+  signal?: AbortSignal,
+): AsyncGenerator<AskEvent> {
+  const response = await fetch(`${API_BASE_URL}/ask/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ question }),
+    signal,
+  })
+  if (!response.ok || !response.body) {
+    throw new AskRequestError(response.status)
+  }
+  for await (const message of readSse(response.body)) {
+    const event = toAskEvent(message)
+    if (event) {
+      yield event
+    }
+  }
+}
