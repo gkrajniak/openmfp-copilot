@@ -13,7 +13,9 @@ from openmfp_copilot.api.dependencies import get_anthropic_client
 from openmfp_copilot.ask.models import Answer
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS
 from openmfp_copilot.libraries.models import Organization
-from tests.fakes import get_readme_call
+from tests.fakes import FakeSearch, chunk_match, get_readme_call
+
+pytestmark = pytest.mark.usefixtures("fake_search")
 
 ANSWER = Answer(
     answer="Use portal-ui-lib to bootstrap the portal shell.",
@@ -95,14 +97,15 @@ def test_ask_lists_known_repositories_in_system_prompt(
     assert "platform-mesh/portal (app)" in system_prompt
 
 
-def test_ask_offers_get_readme_tool_and_tells_claude_to_use_it(
+def test_ask_offers_both_tools_and_tells_claude_when_to_use_them(
     client: TestClient, fake_messages: FakeMessages
 ) -> None:
     client.post("/ask", json={"question": "What is portal-ui-lib for?"})
 
     [call] = fake_messages.calls
-    assert [tool["name"] for tool in call["tools"]] == ["get_readme"]
-    assert "read its README with the get_readme tool" in call["system"]
+    assert [tool["name"] for tool in call["tools"]] == ["get_readme", "search_docs"]
+    assert "with the search_docs tool" in call["system"]
+    assert "with the get_readme tool" in call["system"]
 
 
 def test_ask_sends_readme_back_to_claude_and_returns_final_answer(
@@ -212,3 +215,38 @@ def test_ask_rejects_empty_question_without_calling_claude(
 
     assert response.status_code == 422
     assert fake_messages.calls == []
+
+
+def test_ask_puts_retrieved_chunks_before_the_question(
+    client: TestClient, fake_messages: FakeMessages, fake_search: FakeSearch
+) -> None:
+    fake_search.matches = [chunk_match("portal-ui-lib", "Requirements", "Node.js 22")]
+
+    client.post("/ask", json={"question": "Which Node.js version?"})
+
+    assert fake_search.calls == [("Which Node.js version?", 8)]
+    [call] = fake_messages.calls
+    assert call["messages"] == [
+        {
+            "role": "user",
+            "content": (
+                "<documentation>\n"
+                '<document source="openmfp/portal-ui-lib/README">\n'
+                "openmfp/portal-ui-lib > Requirements\n\nNode.js 22\n</document>\n"
+                "</documentation>\n\n"
+                "Which Node.js version?"
+            ),
+        }
+    ]
+
+
+def test_ask_answers_without_documentation_when_retrieval_fails(
+    client: TestClient, fake_messages: FakeMessages, fake_search: FakeSearch
+) -> None:
+    fake_search.error = OSError("connection refused")
+
+    response = client.post("/ask", json={"question": "Which Node.js version?"})
+
+    assert response.status_code == 200
+    [call] = fake_messages.calls
+    assert call["messages"] == [{"role": "user", "content": "Which Node.js version?"}]

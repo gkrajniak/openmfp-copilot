@@ -12,7 +12,9 @@ from fastapi.testclient import TestClient
 
 from openmfp_copilot.api.dependencies import get_anthropic_client
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS
-from tests.fakes import get_readme_call
+from tests.fakes import FakeSearch, chunk_match, get_readme_call
+
+pytestmark = pytest.mark.usefixtures("fake_search")
 
 
 @dataclass
@@ -89,6 +91,7 @@ def test_ask_stream_sends_text_deltas_then_done(
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     assert parse_events(response.text) == [
+        ("sources", []),
         ("delta", {"text": "Hello "}),
         ("delta", {"text": "world"}),
         ("done", {}),
@@ -109,14 +112,14 @@ def test_ask_stream_sends_question_with_configured_model(
     assert "output_format" not in call
 
 
-def test_ask_stream_offers_get_readme_tool(
+def test_ask_stream_offers_both_tools(
     client: TestClient, fake_messages: FakeStreamingMessages
 ) -> None:
     client.post("/ask/stream", json={"question": "What is portal-ui-lib?"})
 
     [call] = fake_messages.calls
-    assert [tool["name"] for tool in call["tools"]] == ["get_readme"]
-    assert "read its README with the get_readme tool" in call["system"]
+    assert [tool["name"] for tool in call["tools"]] == ["get_readme", "search_docs"]
+    assert "with the search_docs tool" in call["system"]
 
 
 def test_ask_stream_announces_tool_call_and_streams_answer_after_reading_readme(
@@ -133,6 +136,7 @@ def test_ask_stream_announces_tool_call_and_streams_answer_after_reading_readme(
     response = client.post("/ask/stream", json={"question": "What is portal-ui-lib?"})
 
     assert parse_events(response.text) == [
+        ("sources", []),
         ("delta", {"text": "Let me read the README. "}),
         (
             "tool_call",
@@ -191,6 +195,7 @@ def test_ask_stream_ends_with_error_when_claude_stops_without_answer(
     response = client.post("/ask/stream", json={"question": "What is portal-ui-lib?"})
 
     assert parse_events(response.text) == [
+        ("sources", []),
         ("delta", {"text": "Hello "}),
         ("delta", {"text": "world"}),
         ("error", {"detail": f"Claude did not return an answer: {stop_reason}"}),
@@ -208,6 +213,7 @@ def test_ask_stream_sends_error_event_when_claude_api_fails(
 
     assert response.status_code == 200
     assert parse_events(response.text) == [
+        ("sources", []),
         ("error", {"detail": "The Claude API request failed"}),
     ]
 
@@ -219,3 +225,44 @@ def test_ask_stream_rejects_empty_question_without_calling_claude(
 
     assert response.status_code == 422
     assert fake_messages.calls == []
+
+
+def test_ask_stream_sends_retrieved_sources_before_the_answer(
+    client: TestClient, fake_messages: FakeStreamingMessages, fake_search: FakeSearch
+) -> None:
+    fake_search.matches = [
+        chunk_match("portal-ui-lib", "Requirements", "Node.js 22", chunk_index=10, distance=0.305)
+    ]
+
+    response = client.post("/ask/stream", json={"question": "Which Node.js version?"})
+
+    events = parse_events(response.text)
+    assert events[0] == (
+        "sources",
+        [
+            {
+                "organization": "openmfp",
+                "repository": "portal-ui-lib",
+                "source_path": "README",
+                "chunk_index": 10,
+                "heading": "openmfp/portal-ui-lib > Requirements",
+                "distance": 0.305,
+            }
+        ],
+    )
+    assert fake_messages.calls[0]["messages"][0]["content"].startswith("<documentation>")
+
+
+def test_ask_stream_answers_without_documentation_when_retrieval_fails(
+    client: TestClient, fake_messages: FakeStreamingMessages, fake_search: FakeSearch
+) -> None:
+    fake_search.error = OSError("connection refused")
+
+    response = client.post("/ask/stream", json={"question": "Which Node.js version?"})
+
+    assert parse_events(response.text) == [
+        ("sources", []),
+        ("delta", {"text": "Hello "}),
+        ("delta", {"text": "world"}),
+        ("done", {}),
+    ]

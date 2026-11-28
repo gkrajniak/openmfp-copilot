@@ -8,6 +8,7 @@ from pathlib import Path
 
 from openmfp_copilot.config import Settings, get_settings
 from openmfp_copilot.db.session import database_sessions
+from openmfp_copilot.documents.chunking import heading_path
 from openmfp_copilot.documents.embeddings import create_embedder
 from openmfp_copilot.documents.search import DocumentSearch
 
@@ -44,10 +45,6 @@ def load_cases(path: Path) -> list[EvalCase]:
         EvalCase(question=entry["question"], expected=tuple(entry["expected"]))
         for entry in data["questions"]
     ]
-
-
-def heading_path(content: str) -> str:
-    return content.split("\n", 1)[0]
 
 
 def rank_expected(case: EvalCase, ranked_headings: Sequence[str]) -> CaseResult:

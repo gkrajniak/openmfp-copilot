@@ -1,13 +1,16 @@
 from dataclasses import dataclass, field
+from typing import cast
 
 import httpx2
 import pytest
 from anthropic.types.beta import BetaToolUseBlock
 
-from openmfp_copilot.ask.tools import ToolExecutor
+from openmfp_copilot.ask.tools import NO_MATCHES, ToolExecutor
+from openmfp_copilot.documents.search import DocumentSearch
 from openmfp_copilot.github.client import GitHubClient
+from openmfp_copilot.libraries.models import Organization
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
-from tests.fakes import get_readme_call
+from tests.fakes import FakeSearch, chunk_match, get_readme_call
 
 pytestmark = pytest.mark.anyio
 
@@ -21,13 +24,20 @@ class FakeGitHub:
         self.requests.append(request)
         return self.response
 
-    def executor(self) -> ToolExecutor:
+    def executor(self, search: FakeSearch | None = None) -> ToolExecutor:
         http = httpx2.AsyncClient(transport=httpx2.MockTransport(self))
-        return ToolExecutor(GitHubClient(http), KNOWN_LIBRARIES)
+        documents = cast(DocumentSearch, search or FakeSearch())
+        return ToolExecutor(GitHubClient(http), KNOWN_LIBRARIES, documents, 8)
+
+
+def search_docs_call(query: object) -> BetaToolUseBlock:
+    return BetaToolUseBlock(
+        id="toolu_3", name="search_docs", input={"query": query}, type="tool_use"
+    )
 
 
 def test_get_readme_definition_is_strict_and_limited_to_known_repositories() -> None:
-    [definition] = FakeGitHub().executor().definitions
+    [definition, _] = FakeGitHub().executor().definitions
 
     assert definition["name"] == "get_readme"
     assert definition.get("strict") is True
@@ -118,3 +128,65 @@ async def test_run_reports_unknown_tool_as_error() -> None:
         "content": "Unknown tool 'delete_repo'",
         "is_error": True,
     }
+
+
+def test_search_docs_definition_is_strict_and_names_the_result_count() -> None:
+    [_, definition] = FakeGitHub().executor().definitions
+
+    assert definition["name"] == "search_docs"
+    assert definition.get("strict") is True
+    assert "8 most relevant excerpts" in definition.get("description", "")
+    schema = definition["input_schema"]
+    assert schema.get("required") == ["query"]
+    assert schema.get("additionalProperties") is False
+
+
+async def test_search_docs_returns_matching_excerpts_as_documents() -> None:
+    search = FakeSearch(
+        matches=[
+            chunk_match("portal-server-lib", "Build", "npm run build"),
+            chunk_match(
+                "portal-server-lib",
+                "Project setup",
+                "npm install",
+                organization=Organization.PLATFORM_MESH,
+            ),
+        ]
+    )
+
+    result = await FakeGitHub().executor(search).run(search_docs_call("build portal-server-lib"))
+
+    assert search.calls == [("build portal-server-lib", 8)]
+    assert result == {
+        "type": "tool_result",
+        "tool_use_id": "toolu_3",
+        "content": (
+            '<document source="openmfp/portal-server-lib/README">\n'
+            "openmfp/portal-server-lib > Build\n\nnpm run build\n</document>\n\n"
+            '<document source="platform-mesh/portal-server-lib/README">\n'
+            "platform-mesh/portal-server-lib > Project setup\n\nnpm install\n</document>"
+        ),
+    }
+
+
+async def test_search_docs_says_when_nothing_matches() -> None:
+    result = await FakeGitHub().executor(FakeSearch()).run(search_docs_call("kubernetes"))
+
+    assert result.get("content") == NO_MATCHES
+    assert "is_error" not in result
+
+
+async def test_search_docs_reports_a_failed_search_as_error() -> None:
+    search = FakeSearch(error=OSError("connection refused"))
+
+    result = await FakeGitHub().executor(search).run(search_docs_call("build"))
+
+    assert result.get("is_error") is True
+    assert result.get("content") == "The documentation search failed"
+
+
+async def test_search_docs_rejects_an_empty_query() -> None:
+    result = await FakeGitHub().executor().run(search_docs_call(""))
+
+    assert result.get("is_error") is True
+    assert str(result.get("content")).startswith("Invalid input for search_docs")

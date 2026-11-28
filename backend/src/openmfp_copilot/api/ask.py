@@ -5,8 +5,9 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from openmfp_copilot.api.dependencies import AskServiceDep
-from openmfp_copilot.ask.models import Answer, AskRequest, TextDelta, ToolCall
+from openmfp_copilot.ask.models import Answer, AskRequest, Sources, TextDelta, ToolCall
 from openmfp_copilot.ask.service import AnswerUnavailableError
+from openmfp_copilot.documents.chunking import heading_path
 
 router = APIRouter(tags=["ask"])
 
@@ -28,6 +29,21 @@ async def ask_stream(request: AskRequest, service: AskServiceDep) -> AsyncIterat
     try:
         async for event in service.stream(request.question):
             match event:
+                case Sources(chunks=chunks):
+                    yield ServerSentEvent(
+                        event="sources",
+                        data=[
+                            {
+                                "organization": chunk.source.organization,
+                                "repository": chunk.source.repository,
+                                "source_path": chunk.source.source_path,
+                                "chunk_index": chunk.chunk_index,
+                                "heading": heading_path(chunk.content),
+                                "distance": chunk.distance,
+                            }
+                            for chunk in chunks
+                        ],
+                    )
                 case TextDelta(text=text):
                     yield ServerSentEvent(event="delta", data={"text": text})
                 case ToolCall(name=name, input=tool_input):

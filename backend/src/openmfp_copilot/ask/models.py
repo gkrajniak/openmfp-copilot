@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from openmfp_copilot.documents.repository import ChunkMatch
 from openmfp_copilot.libraries.models import Organization
 
 
@@ -21,6 +22,11 @@ class Answer(BaseModel):
 
 
 @dataclass(frozen=True)
+class Sources:
+    chunks: list[ChunkMatch]
+
+
+@dataclass(frozen=True)
 class TextDelta:
     text: str
 
@@ -31,4 +37,4 @@ class ToolCall:
     input: dict[str, object]
 
 
-type StreamEvent = TextDelta | ToolCall
+type StreamEvent = Sources | TextDelta | ToolCall

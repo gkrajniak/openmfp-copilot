@@ -1,12 +1,12 @@
 from pathlib import Path
 
+from openmfp_copilot.documents.chunking import heading_path
 from openmfp_copilot.evals.retrieval import (
     DEFAULT_QUESTIONS,
     CaseResult,
     EvalCase,
     covered,
     format_report,
-    heading_path,
     load_cases,
     rank_expected,
     smallest_complete_k,

@@ -13,11 +13,12 @@ from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from openmfp_copilot.api.dependencies import get_github_client
+from openmfp_copilot.api.dependencies import get_document_search, get_github_client
 from openmfp_copilot.config import Settings, get_settings
 from openmfp_copilot.db.session import SessionFactory
 from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.main import create_app
+from tests.fakes import FakeSearch
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 TEST_DATABASE_URL = make_url(
@@ -110,3 +111,10 @@ def github_requests(app: FastAPI) -> list[httpx2.Request]:
     github = GitHubClient(httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
     app.dependency_overrides[get_github_client] = lambda: github
     return requests
+
+
+@pytest.fixture
+def fake_search(app: FastAPI) -> FakeSearch:
+    search = FakeSearch()
+    app.dependency_overrides[get_document_search] = lambda: search
+    return search

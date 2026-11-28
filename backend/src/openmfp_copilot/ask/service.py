@@ -1,18 +1,23 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Iterable, Sequence
 
 from anthropic import AsyncAnthropic
 from anthropic.types.beta import BetaMessageParam, BetaToolResultBlockParam, BetaToolUseBlock
 
-from openmfp_copilot.ask.models import Answer, StreamEvent, TextDelta, ToolCall
-from openmfp_copilot.ask.tools import GET_README_TOOL_NAME, ToolExecutor
+from openmfp_copilot.ask.models import Answer, Sources, StreamEvent, TextDelta, ToolCall
+from openmfp_copilot.ask.tools import GET_README_TOOL_NAME, SEARCH_DOCS_TOOL_NAME, ToolExecutor
 from openmfp_copilot.config import Effort
+from openmfp_copilot.documents.repository import ChunkMatch
+from openmfp_copilot.documents.search import SEARCH_ERRORS, DocumentSearch, format_documentation
 from openmfp_copilot.libraries.models import Library
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 MAX_TOKENS = 16_000
 STREAM_MAX_TOKENS = 64_000
 MAX_TOOL_ROUNDS = 5
+
+logger = logging.getLogger(__name__)
 
 
 class AnswerUnavailableError(Exception):
@@ -30,12 +35,21 @@ def build_system_prompt(libraries: Iterable[Library]) -> str:
         "You are OpenMFP Copilot, an assistant for developers who build micro frontend "
         "portals with the OpenMFP and Platform Mesh libraries.\n\n"
         f"Repositories you cover:\n{repositories}\n\n"
-        "Before answering a question about one of these repositories, read its README "
-        f"with the {GET_README_TOOL_NAME} tool and base the answer on it. If the README "
-        "does not cover the question, say so and answer from what you already know. "
-        "Do not invent function names, configuration keys or CLI flags; when the answer "
-        "depends on details you have not seen, say so."
+        "A question may come with excerpts from these repositories' documentation in "
+        "<documentation> tags, most relevant first. Base the answer on them. If they do not "
+        f"cover the question, search the documentation with the {SEARCH_DOCS_TOOL_NAME} tool, "
+        "using other words or one search per part of the question, or read a whole README "
+        f"with the {GET_README_TOOL_NAME} tool. If the documentation does not cover the "
+        "question, say so and answer from what you already know. Do not invent function "
+        "names, configuration keys or CLI flags; when the answer depends on details you have "
+        "not seen, say so."
     )
+
+
+def build_user_message(question: str, matches: Sequence[ChunkMatch]) -> str:
+    if not matches:
+        return question
+    return f"<documentation>\n{format_documentation(matches)}\n</documentation>\n\n{question}"
 
 
 def tool_uses_in(content: Sequence[object]) -> list[BetaToolUseBlock]:
@@ -50,15 +64,29 @@ class AskService:
         effort: Effort,
         libraries: Iterable[Library],
         tools: ToolExecutor,
+        search: DocumentSearch,
+        top_k: int,
     ) -> None:
         self._client = client
         self._model = model
         self._effort = effort
         self._tools = tools
+        self._search = search
+        self._top_k = top_k
         self._system_prompt = build_system_prompt(libraries)
 
+    async def _retrieve(self, question: str) -> list[ChunkMatch]:
+        try:
+            return await self._search.search(question, self._top_k)
+        except SEARCH_ERRORS:
+            logger.warning("Retrieval failed; answering without documentation", exc_info=True)
+            return []
+
     async def ask(self, question: str) -> Answer:
-        messages: list[BetaMessageParam] = [{"role": "user", "content": question}]
+        matches = await self._retrieve(question)
+        messages: list[BetaMessageParam] = [
+            {"role": "user", "content": build_user_message(question, matches)}
+        ]
 
         for tool_round in range(MAX_TOOL_ROUNDS + 1):
             response = await self._client.beta.messages.parse(
@@ -89,7 +117,11 @@ class AskService:
         raise AnswerUnavailableError("too many tool calls")
 
     async def stream(self, question: str) -> AsyncIterator[StreamEvent]:
-        messages: list[BetaMessageParam] = [{"role": "user", "content": question}]
+        matches = await self._retrieve(question)
+        yield Sources(matches)
+        messages: list[BetaMessageParam] = [
+            {"role": "user", "content": build_user_message(question, matches)}
+        ]
 
         for tool_round in range(MAX_TOOL_ROUNDS + 1):
             async with self._client.beta.messages.stream(
