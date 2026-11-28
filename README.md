@@ -8,9 +8,10 @@ An AI copilot for the [OpenMFP](https://github.com/openmfp) and [Platform Mesh](
 |---|---|---|
 | 1 | FastAPI backend skeleton | done |
 | 2 | LLM API: structured outputs, tool calling, streaming | done |
-| 3 | RAG with PostgreSQL + pgvector | in progress |
+| 3 | RAG with PostgreSQL + pgvector | done |
 | 4 | MCP server for OpenMFP and Platform Mesh libraries | planned |
 | 5 | Angular frontend | planned |
+| 6 | LangChain / LangGraph on the existing stack (e.g. a LangGraph agent or a LangChain retriever over pgvector) | planned |
 
 ## Repository layout
 
