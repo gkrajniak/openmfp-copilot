@@ -1,18 +1,71 @@
-from mcp.server import MCPServer
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
+from typing import Annotated, Any
 
-from openmfp_copilot.libraries.models import Library
+import httpx2
+from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import BaseModel, Field
+
+from openmfp_copilot.config import Settings
+from openmfp_copilot.db.session import database_sessions
+from openmfp_copilot.documents.chunking import heading_path
+from openmfp_copilot.documents.embeddings import create_embedder
+from openmfp_copilot.documents.readme import ReadmeReader, ReadmeUnavailableError
+from openmfp_copilot.documents.search import SEARCH_ERRORS, DocumentSearch
+from openmfp_copilot.github.client import GitHubClient
+from openmfp_copilot.libraries.models import Library, Organization
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
 
 SERVER_NAME = "openmfp-copilot"
 INSTRUCTIONS = (
     "Answers questions about the OpenMFP and Platform Mesh libraries and portal apps. "
     "Libraries are identified by organization and name, because both organizations have "
-    "repositories called portal-ui-lib, portal-server-lib and portal."
+    "repositories called portal-ui-lib, portal-server-lib and portal. Use search_docs to "
+    "find the relevant parts of their documentation, and get_readme to read a whole README."
 )
 
 
-def create_server() -> MCPServer:
-    server = MCPServer(SERVER_NAME, title="OpenMFP Copilot", instructions=INSTRUCTIONS)
+@dataclass(frozen=True)
+class ServerResources:
+    readmes: ReadmeReader
+    search: DocumentSearch
+    top_k: int
+
+
+type ResourcesFactory = Callable[[], AbstractAsyncContextManager[ServerResources]]
+
+
+class DocumentExcerpt(BaseModel):
+    organization: Organization
+    repository: str
+    source_path: str
+    heading: str
+    content: str
+    distance: float
+
+
+@asynccontextmanager
+async def connect_resources(settings: Settings) -> AsyncIterator[ServerResources]:
+    async with httpx2.AsyncClient() as http, database_sessions(settings) as session_factory:
+        yield ServerResources(
+            readmes=ReadmeReader(GitHubClient(http), KNOWN_LIBRARIES),
+            search=DocumentSearch(create_embedder(settings), session_factory),
+            top_k=settings.rag_top_k,
+        )
+
+
+def create_server(resources: ResourcesFactory) -> MCPServer[ServerResources]:
+    @asynccontextmanager
+    async def lifespan(server: MCPServer[ServerResources]) -> AsyncIterator[ServerResources]:
+        async with resources() as connected:
+            yield connected
+
+    server = MCPServer(
+        SERVER_NAME, title="OpenMFP Copilot", instructions=INSTRUCTIONS, lifespan=lifespan
+    )
 
     @server.tool(
         description=(
@@ -22,5 +75,53 @@ def create_server() -> MCPServer:
     )
     def list_libraries() -> list[Library]:
         return list(KNOWN_LIBRARIES)
+
+    @server.tool(
+        description=(
+            "Search the documentation of the covered repositories by meaning. Returns the most "
+            "relevant excerpts, most relevant first, each with its repository, heading path and "
+            "cosine distance (lower is closer). Search once per part when a question involves "
+            "several repositories or topics."
+        )
+    )
+    async def search_docs(
+        query: Annotated[
+            str,
+            Field(min_length=1, description="What to look for, e.g. 'build portal-server-lib'."),
+        ],
+        ctx: Context[ServerResources, Any],
+    ) -> list[DocumentExcerpt]:
+        connected = ctx.request_context.lifespan_context
+        try:
+            matches = await connected.search.search(query, connected.top_k)
+        except SEARCH_ERRORS as error:
+            raise ToolError("The documentation search failed") from error
+        return [
+            DocumentExcerpt(
+                organization=match.source.organization,
+                repository=match.source.repository,
+                source_path=match.source.source_path,
+                heading=heading_path(match.content),
+                content=match.content,
+                distance=match.distance,
+            )
+            for match in matches
+        ]
+
+    @server.tool(
+        description=(
+            "Read the whole README of one covered repository from GitHub, as markdown. "
+            "Use it when search_docs does not return enough context."
+        )
+    )
+    async def get_readme(
+        organization: Organization,
+        name: Annotated[str, Field(description="Repository name, e.g. portal-ui-lib.")],
+        ctx: Context[ServerResources, Any],
+    ) -> str:
+        try:
+            return await ctx.request_context.lifespan_context.readmes.read(organization, name)
+        except ReadmeUnavailableError as error:
+            raise ToolError(str(error)) from error
 
     return server
