@@ -10,7 +10,7 @@ An AI copilot for the [OpenMFP](https://github.com/openmfp) and [Platform Mesh](
 | 2 | LLM API: structured outputs, tool calling, streaming | done |
 | 3 | RAG with PostgreSQL + pgvector | done |
 | 4 | MCP server for OpenMFP and Platform Mesh libraries | done |
-| 5 | React frontend | planned |
+| 5 | React frontend | in progress |
 | 6 | LangChain / LangGraph on the existing stack (e.g. a LangGraph agent or a LangChain retriever over pgvector) | planned |
 
 ## Repository layout
@@ -131,6 +131,23 @@ uv run pytest                # tests; database tests are skipped unless PostgreS
 uv run ruff check .          # lint
 uv run ruff format .         # format
 uv run mypy src tests        # type check (strict)
+```
+
+## Frontend
+
+React 19 + TypeScript single-page app built with [Vite](https://vite.dev) and styled with [Tailwind CSS](https://tailwindcss.com). Requirements: Node.js (Vite needs 20.19+ or 22.12+; developed with 24) and [pnpm](https://pnpm.io).
+
+```bash
+cd frontend
+pnpm install
+pnpm dev                     # http://localhost:5173
+```
+
+Checks:
+
+```bash
+pnpm lint                    # oxlint
+pnpm build                   # type check (tsc -b) and production build into dist/
 ```
 
 ## License
