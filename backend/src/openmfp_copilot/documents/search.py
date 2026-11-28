@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Protocol, runtime_checkable
 
 from sqlalchemy.exc import SQLAlchemyError
 from voyageai.error import VoyageError
@@ -8,6 +9,11 @@ from openmfp_copilot.documents.embeddings import Embedder
 from openmfp_copilot.documents.repository import ChunkMatch, DocumentChunkRepository
 
 SEARCH_ERRORS = (VoyageError, SQLAlchemyError, OSError)
+
+
+@runtime_checkable
+class ChunkSearch(Protocol):
+    async def search(self, question: str, limit: int | None) -> list[ChunkMatch]: ...
 
 
 class DocumentSearch:
