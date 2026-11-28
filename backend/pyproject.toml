@@ -13,6 +13,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "fastapi[standard]>=0.165.0",
     "httpx2>=2.16.2",
+    "mcp>=2.3.0",
     "pgvector>=0.5.1",
     "pydantic-settings>=2.16.3",
     "sqlalchemy[asyncio]>=2.1.9",
