@@ -1,11 +1,11 @@
 from collections.abc import Iterable
 
-import httpx2
 from anthropic.types.beta import BetaToolParam, BetaToolResultBlockParam, BetaToolUseBlock
 from pydantic import BaseModel, Field, ValidationError
 
+from openmfp_copilot.documents.readme import ReadmeReader, ReadmeUnavailableError
 from openmfp_copilot.documents.search import SEARCH_ERRORS, DocumentSearch, format_documentation
-from openmfp_copilot.github.client import GitHubClient, ReadmeNotFoundError
+from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.libraries.models import Library, Organization
 
 GET_README_TOOL_NAME = "get_readme"
@@ -91,10 +91,9 @@ class ToolExecutor:
         top_k: int,
     ) -> None:
         libraries = list(libraries)
-        self._github = github
+        self._readmes = ReadmeReader(github, libraries)
         self._search = search
         self._top_k = top_k
-        self._known_repositories = {(library.organization, library.name) for library in libraries}
         self.definitions: list[BetaToolParam] = [
             build_get_readme_tool(libraries),
             build_search_docs_tool(top_k),
@@ -136,17 +135,7 @@ class ToolExecutor:
         except ValidationError as error:
             raise ToolError(f"Invalid input for {GET_README_TOOL_NAME}: {error}") from error
 
-        organization, name = tool_input.organization, tool_input.name
-        if (organization, name) not in self._known_repositories:
-            raise ToolError(f"'{organization}/{name}' is not a repository the copilot covers")
-
         try:
-            return await self._github.get_readme(organization, name)
-        except ReadmeNotFoundError as error:
+            return await self._readmes.read(tool_input.organization, tool_input.name)
+        except ReadmeUnavailableError as error:
             raise ToolError(str(error)) from error
-        except httpx2.HTTPStatusError as error:
-            raise ToolError(
-                f"GitHub returned status {error.response.status_code} for '{organization}/{name}'"
-            ) from error
-        except httpx2.HTTPError as error:
-            raise ToolError(f"GitHub request for '{organization}/{name}' failed") from error

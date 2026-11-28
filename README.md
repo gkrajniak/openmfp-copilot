@@ -89,7 +89,15 @@ curl -sN localhost:8000/ask/stream -H 'content-type: application/json' \
 
 ### MCP server
 
-`openmfp_copilot.mcp_server` is an [MCP](https://modelcontextprotocol.io) server over stdio. For now it has one tool, `list_libraries`. To use it from Claude Code, run this from the repository root:
+`openmfp_copilot.mcp_server` is an [MCP](https://modelcontextprotocol.io) server over stdio with three tools:
+
+| Tool | Returns |
+|---|---|
+| `list_libraries` | The covered repositories (organization, name, kind, GitHub URL) |
+| `search_docs(query)` | The `OPENMFP_COPILOT_RAG_TOP_K` closest documentation excerpts with repository, heading path and cosine distance (needs the database with ingested chunks and the Voyage API key) |
+| `get_readme(organization, name)` | The whole README of one covered repository from GitHub |
+
+The server has no language model of its own: the client (for example Claude Code) decides when to call the tools and writes the answer. It reads `backend/.env` like the backend. To use it from Claude Code, run this from the repository root:
 
 ```bash
 claude mcp add openmfp-copilot -- uv --directory "$PWD/backend" run python -m openmfp_copilot.mcp_server
