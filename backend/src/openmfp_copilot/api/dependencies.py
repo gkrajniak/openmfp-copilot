@@ -9,6 +9,8 @@ from openmfp_copilot.ask.service import AskService
 from openmfp_copilot.ask.tools import ToolExecutor
 from openmfp_copilot.config import Settings, get_settings
 from openmfp_copilot.db.session import SessionFactory
+from openmfp_copilot.documents.embeddings import Embedder
+from openmfp_copilot.documents.search import DocumentSearch
 from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.libraries.repository import InMemoryLibraryRepository
 
@@ -25,6 +27,15 @@ def get_github_client(request: Request) -> GitHubClient:
     return cast(GitHubClient, request.app.state.github_client)
 
 
+def get_embedder(request: Request) -> Embedder:
+    return cast(Embedder, request.app.state.embedder)
+
+
+def get_document_search(request: Request) -> DocumentSearch:
+    session_factory = cast(SessionFactory, request.app.state.session_factory)
+    return DocumentSearch(get_embedder(request), session_factory)
+
+
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     session_factory = cast(SessionFactory, request.app.state.session_factory)
     async with session_factory() as session:
@@ -36,6 +47,7 @@ LibraryRepositoryDep = Annotated[InMemoryLibraryRepository, Depends(get_library_
 AnthropicClientDep = Annotated[AsyncAnthropic, Depends(get_anthropic_client)]
 GitHubClientDep = Annotated[GitHubClient, Depends(get_github_client)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+DocumentSearchDep = Annotated[DocumentSearch, Depends(get_document_search)]
 
 
 def get_ask_service(
@@ -43,6 +55,7 @@ def get_ask_service(
     github: GitHubClientDep,
     settings: SettingsDep,
     repository: LibraryRepositoryDep,
+    search: DocumentSearchDep,
 ) -> AskService:
     libraries = repository.list()
     return AskService(
@@ -50,7 +63,9 @@ def get_ask_service(
         model=settings.anthropic_model,
         effort=settings.anthropic_effort,
         libraries=libraries,
-        tools=ToolExecutor(github, libraries),
+        tools=ToolExecutor(github, libraries, search, settings.rag_top_k),
+        search=search,
+        top_k=settings.rag_top_k,
     )
 
 

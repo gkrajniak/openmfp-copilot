@@ -77,9 +77,9 @@ curl -s localhost:8000/ask -H 'content-type: application/json' \
   -d '{"question": "What is portal-ui-lib for?"}'
 ```
 
-`POST /ask` and `POST /ask/stream` let Claude read a repository's README from GitHub with the `get_readme` tool before answering. Without a token, GitHub allows 60 requests per hour.
+`POST /ask` and `POST /ask/stream` use retrieval-augmented generation. Before calling Claude, the backend embeds the question and puts the `OPENMFP_COPILOT_RAG_TOP_K` (default 8) closest documentation chunks into the prompt; run the ingest command first, see [Database](#database). Claude can also search the chunks again with the `search_docs` tool, or read a whole README from GitHub with the `get_readme` tool (without a token, GitHub allows 60 requests per hour). If the retrieval fails, the question is answered without chunks.
 
-`POST /ask/stream` streams the answer as Server-Sent Events: `delta` events with `{"text": "..."}` and a `tool_call` event with `{"name": "...", "input": {...}}` before each tool runs, then `done`, or `error` with `{"detail": "..."}`.
+`POST /ask/stream` streams the answer as Server-Sent Events: first a `sources` event with the retrieved chunks (`[{"organization", "repository", "source_path", "chunk_index", "heading", "distance"}]`), then `delta` events with `{"text": "..."}` and a `tool_call` event with `{"name": "...", "input": {...}}` before each tool runs, then `done`, or `error` with `{"detail": "..."}`.
 
 ```bash
 curl -sN localhost:8000/ask/stream -H 'content-type: application/json' \

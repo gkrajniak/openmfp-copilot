@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from openmfp_copilot.api import ask, health, libraries
 from openmfp_copilot.config import Settings, get_settings
 from openmfp_copilot.db.session import database_sessions
+from openmfp_copilot.documents.embeddings import create_embedder
 from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.libraries.repository import (
     KNOWN_LIBRARIES,
@@ -35,6 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.anthropic_client = anthropic_client
             app.state.github_client = GitHubClient(github_http)
             app.state.session_factory = session_factory
+            app.state.embedder = create_embedder(settings)
             yield
 
     app = FastAPI(title=settings.app_name, lifespan=lifespan)

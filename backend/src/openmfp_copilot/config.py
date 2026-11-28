@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import PostgresDsn, SecretStr
+from pydantic import PositiveInt, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 type Effort = Literal["low", "medium", "high", "xhigh", "max"]
@@ -26,6 +26,7 @@ class Settings(BaseSettings):
 
     voyage_api_key: SecretStr | None = None
     voyage_model: str = "voyage-4"
+    rag_top_k: PositiveInt = 8
 
     database_url: PostgresDsn = PostgresDsn(
         "postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot"

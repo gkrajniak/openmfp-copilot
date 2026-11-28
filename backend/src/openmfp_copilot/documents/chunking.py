@@ -6,6 +6,10 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 HEADING_SEPARATOR = " > "
 
 
+def heading_path(chunk_text: str) -> str:
+    return chunk_text.split("\n", 1)[0]
+
+
 @dataclass(frozen=True)
 class Section:
     headings: tuple[str, ...]

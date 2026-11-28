@@ -2,12 +2,15 @@ from collections.abc import Iterable
 
 import httpx2
 from anthropic.types.beta import BetaToolParam, BetaToolResultBlockParam, BetaToolUseBlock
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
+from openmfp_copilot.documents.search import SEARCH_ERRORS, DocumentSearch, format_documentation
 from openmfp_copilot.github.client import GitHubClient, ReadmeNotFoundError
 from openmfp_copilot.libraries.models import Library, Organization
 
 GET_README_TOOL_NAME = "get_readme"
+SEARCH_DOCS_TOOL_NAME = "search_docs"
+NO_MATCHES = "No documentation matched the query."
 
 
 class ToolError(Exception):
@@ -17,6 +20,10 @@ class ToolError(Exception):
 class ReadmeToolInput(BaseModel):
     organization: Organization
     name: str
+
+
+class SearchDocsToolInput(BaseModel):
+    query: str = Field(min_length=1)
 
 
 def build_get_readme_tool(libraries: Iterable[Library]) -> BetaToolParam:
@@ -50,12 +57,48 @@ def build_get_readme_tool(libraries: Iterable[Library]) -> BetaToolParam:
     }
 
 
+def build_search_docs_tool(top_k: int) -> BetaToolParam:
+    return {
+        "name": SEARCH_DOCS_TOOL_NAME,
+        "description": (
+            f"Search the documentation of the covered repositories by meaning and return the "
+            f"{top_k} most relevant excerpts, most relevant first. Use it when the excerpts "
+            "given with the question do not cover it, and search once per part when a "
+            "question involves several repositories or topics. Phrase the query the way "
+            "documentation would describe the topic."
+        ),
+        "strict": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "What to look for, e.g. 'build portal-server-lib'.",
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    }
+
+
 class ToolExecutor:
-    def __init__(self, github: GitHubClient, libraries: Iterable[Library]) -> None:
+    def __init__(
+        self,
+        github: GitHubClient,
+        libraries: Iterable[Library],
+        search: DocumentSearch,
+        top_k: int,
+    ) -> None:
         libraries = list(libraries)
         self._github = github
+        self._search = search
+        self._top_k = top_k
         self._known_repositories = {(library.organization, library.name) for library in libraries}
-        self.definitions: list[BetaToolParam] = [build_get_readme_tool(libraries)]
+        self.definitions: list[BetaToolParam] = [
+            build_get_readme_tool(libraries),
+            build_search_docs_tool(top_k),
+        ]
 
     async def run(self, tool_use: BetaToolUseBlock) -> BetaToolResultBlockParam:
         try:
@@ -70,9 +113,22 @@ class ToolExecutor:
         return {"type": "tool_result", "tool_use_id": tool_use.id, "content": content}
 
     async def _dispatch(self, tool_use: BetaToolUseBlock) -> str:
-        if tool_use.name != GET_README_TOOL_NAME:
-            raise ToolError(f"Unknown tool '{tool_use.name}'")
-        return await self._get_readme(tool_use.input)
+        if tool_use.name == GET_README_TOOL_NAME:
+            return await self._get_readme(tool_use.input)
+        if tool_use.name == SEARCH_DOCS_TOOL_NAME:
+            return await self._search_docs(tool_use.input)
+        raise ToolError(f"Unknown tool '{tool_use.name}'")
+
+    async def _search_docs(self, raw_input: object) -> str:
+        try:
+            tool_input = SearchDocsToolInput.model_validate(raw_input)
+        except ValidationError as error:
+            raise ToolError(f"Invalid input for {SEARCH_DOCS_TOOL_NAME}: {error}") from error
+        try:
+            matches = await self._search.search(tool_input.query, self._top_k)
+        except SEARCH_ERRORS as error:
+            raise ToolError("The documentation search failed") from error
+        return format_documentation(matches) if matches else NO_MATCHES
 
     async def _get_readme(self, raw_input: object) -> str:
         try:
