@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Source } from './api/ask'
-import { answerReducer, initialAnswer, shortHeading, type AnswerAction } from './answer'
+import {
+  EXAMPLE_QUESTIONS,
+  answerReducer,
+  describeToolCall,
+  initialAnswer,
+  shortHeading,
+  type AnswerAction,
+} from './answer'
 
 const SOURCE: Source = {
   organization: 'platform-mesh',
@@ -58,5 +65,41 @@ describe('answerReducer', () => {
 describe('shortHeading', () => {
   it('drops the organization and repository prefix', () => {
     expect(shortHeading(SOURCE)).toBe('Portal Server Library > Build')
+  })
+})
+
+describe('stopping', () => {
+  it('keeps the partial answer and marks it as stopped', () => {
+    expect(replay({ type: 'start' }, { type: 'delta', text: 'Partial' }, { type: 'stopped' })).toMatchObject(
+      { status: 'stopped', text: 'Partial' },
+    )
+  })
+
+  it('does not change a finished answer', () => {
+    const finished = replay({ type: 'start' }, { type: 'delta', text: 'Done' }, { type: 'done' })
+
+    expect(answerReducer(finished, { type: 'stopped' })).toBe(finished)
+  })
+})
+
+describe('describeToolCall', () => {
+  it('describes the copilot tools in plain words', () => {
+    expect(describeToolCall({ name: 'search_docs', input: { query: 'build portal-server-lib' } })).toBe(
+      'Searching the docs for “build portal-server-lib”',
+    )
+    expect(
+      describeToolCall({ name: 'get_readme', input: { organization: 'platform-mesh', name: 'portal' } }),
+    ).toBe('Reading the README of platform-mesh/portal')
+  })
+
+  it('falls back to the tool name for unknown tools', () => {
+    expect(describeToolCall({ name: 'list_libraries', input: {} })).toBe('Calling list_libraries')
+  })
+})
+
+describe('EXAMPLE_QUESTIONS', () => {
+  it('offers short, distinct questions the backend accepts', () => {
+    expect(new Set(EXAMPLE_QUESTIONS).size).toBe(EXAMPLE_QUESTIONS.length)
+    expect(EXAMPLE_QUESTIONS.every((question) => question.length > 0 && question.length <= 2000)).toBe(true)
   })
 })
