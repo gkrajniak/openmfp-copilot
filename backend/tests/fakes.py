@@ -11,6 +11,17 @@ from openmfp_copilot.libraries.models import Organization
 STANDALONE_QUESTION = "How do I configure portal-ui-lib?"
 
 
+def system_text(call: dict[str, Any]) -> str:
+    return "".join(block["text"] for block in call["system"])
+
+
+def message_text(message: Any) -> str:
+    content = message["content"]
+    if isinstance(content, str):
+        return content
+    return "".join(block["text"] for block in content)
+
+
 def get_readme_call(organization: str, name: str, tool_use_id: str = "toolu_1") -> BetaToolUseBlock:
     return BetaToolUseBlock(
         id=tool_use_id,

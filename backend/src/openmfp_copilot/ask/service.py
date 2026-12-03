@@ -6,8 +6,10 @@ from anthropic import AsyncAnthropic
 from anthropic.types.beta import BetaMessageParam, BetaToolResultBlockParam, BetaToolUseBlock
 
 from openmfp_copilot.ask.conversation import (
+    CACHE_UNTIL_HERE,
     REWRITE_SYSTEM_PROMPT,
     build_rewrite_prompt,
+    cached_text,
     exchange_messages,
     history_messages,
 )
@@ -89,7 +91,7 @@ class AskService:
         self._search = search
         self._top_k = top_k
         self._token_budget = token_budget
-        self._system_prompt = build_system_prompt(libraries)
+        self._system = [cached_text(build_system_prompt(libraries))]
 
     async def _retrieve(self, question: str) -> list[ChunkMatch]:
         try:
@@ -104,7 +106,7 @@ class AskService:
         if include_prompt:
             result = await self._client.beta.messages.count_tokens(
                 model=self._model,
-                system=self._system_prompt,
+                system=self._system,
                 tools=self._tools.definitions,
                 messages=messages,
             )
@@ -174,9 +176,10 @@ class AskService:
             response = await self._client.beta.messages.parse(
                 model=self._model,
                 max_tokens=MAX_TOKENS,
-                system=self._system_prompt,
+                system=self._system,
                 messages=messages,
                 tools=self._tools.definitions,
+                cache_control=CACHE_UNTIL_HERE,
                 output_format=Answer,
                 output_config={"effort": self._effort},
                 betas=[FALLBACK_BETA],
@@ -208,9 +211,10 @@ class AskService:
             async with self._client.beta.messages.stream(
                 model=self._model,
                 max_tokens=STREAM_MAX_TOKENS,
-                system=self._system_prompt,
+                system=self._system,
                 messages=messages,
                 tools=self._tools.definitions,
+                cache_control=CACHE_UNTIL_HERE,
                 output_config={"effort": self._effort},
                 betas=[FALLBACK_BETA],
                 fallbacks="default",

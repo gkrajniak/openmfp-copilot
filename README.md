@@ -128,6 +128,14 @@ Before calling Claude, the backend embeds the question and puts the closest chun
 
 With a history, the backend first counts the tokens of the system prompt, tools, question and each earlier exchange with the Claude token counting endpoint, and drops the oldest exchanges until they fit `CONVERSATION_TOKEN_BUDGET` (the retrieved chunks are not counted). A follow-up such as "How do I configure it?" finds nothing on its own, so a short extra Claude call rewrites it into a standalone question ("How do I configure portal-ui-lib?") using the kept exchanges, and that question is used for retrieval. Claude itself gets the exchanges as earlier messages and the question as asked. If the rewrite is refused or cut off, retrieval uses the question as asked.
 
+`/ask` and `/ask/stream` use [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching): Claude can reuse its work on the start of a prompt when the next request begins with exactly the same text. Saving costs 1.25× the normal input price, reusing it 0.1×, and a saved prompt start lives 5 minutes after its last use. Each request marks three places to save up to:
+
+1. the end of the system prompt, so tools and system prompt (about 1,170 tokens) are shared by every request;
+2. the last answer in the history, so the next follow-up reuses the conversation up to there (the questions in the history differ from what was sent when they were asked, because those requests also carried the retrieved chunks);
+3. the end of the request (automatic caching), so a second tool round reuses the first round's prompt, retrieved chunks included.
+
+In a 3-turn conversation (`claude-haiku-5-5`), the second tool round of turn 1 read 2,736 of its 5,692 tokens from the cache, every later answer read the tools and system prompt, and turn 3 also read the first exchange. The answer calls cost 85% of the uncached input price: the retrieved chunks are new in every turn and are saved without being reused when no tool round follows. The follow-up rewrite is not cached, because its prompt changes from the start every time.
+
 `/ask/stream` sends these events:
 
 | Event | Data |
