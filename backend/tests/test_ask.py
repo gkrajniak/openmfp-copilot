@@ -21,6 +21,8 @@ from tests.fakes import (
     FakeSearch,
     chunk_match,
     get_readme_call,
+    message_text,
+    system_text,
 )
 
 pytestmark = pytest.mark.usefixtures("fake_search")
@@ -102,7 +104,7 @@ def test_ask_lists_known_repositories_in_system_prompt(
 ) -> None:
     client.post("/ask", json={"question": "Which libraries exist?"})
 
-    system_prompt = fake_messages.calls[0]["system"]
+    system_prompt = system_text(fake_messages.calls[0])
     assert "openmfp/portal-ui-lib (ui)" in system_prompt
     assert "platform-mesh/portal (app)" in system_prompt
 
@@ -114,8 +116,8 @@ def test_ask_offers_both_tools_and_tells_claude_when_to_use_them(
 
     [call] = fake_messages.calls
     assert [tool["name"] for tool in call["tools"]] == ["get_readme", "search_docs"]
-    assert "with the search_docs tool" in call["system"]
-    assert "with the get_readme tool" in call["system"]
+    assert "with the search_docs tool" in system_text(call)
+    assert "with the get_readme tool" in system_text(call)
 
 
 def test_ask_sends_readme_back_to_claude_and_returns_final_answer(
@@ -273,7 +275,16 @@ def test_ask_sends_earlier_exchanges_before_the_question(
     [call] = fake_messages.calls
     assert call["messages"] == [
         {"role": "user", "content": "What is portal-ui-lib for?"},
-        {"role": "assistant", "content": "It builds portal shells."},
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "It builds portal shells.",
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+        },
         {"role": "user", "content": "How do I configure it?"},
     ]
 
@@ -330,7 +341,7 @@ def test_ask_counts_the_question_with_system_prompt_and_tools(
 
     prompt_call, exchange_call = fake_messages.count_calls
     assert prompt_call["model"] == "claude-haiku-5-5"
-    assert "openmfp/portal-ui-lib (ui)" in prompt_call["system"]
+    assert "openmfp/portal-ui-lib (ui)" in system_text(prompt_call)
     assert [tool["name"] for tool in prompt_call["tools"]] == ["get_readme", "search_docs"]
     assert prompt_call["messages"] == [{"role": "user", "content": "How do I configure it?"}]
     assert "system" not in exchange_call
@@ -352,7 +363,7 @@ def test_ask_drops_the_oldest_exchanges_over_the_token_budget(
     client.post("/ask", json={"question": "e" * 10, "history": history})
 
     [call] = fake_messages.calls
-    assert [message["content"] for message in call["messages"]] == ["c" * 10, "d" * 10, "e" * 10]
+    assert [message_text(message) for message in call["messages"]] == ["c" * 10, "d" * 10, "e" * 10]
     [rewrite_call] = fake_messages.rewrite_calls
     assert "a" * 10 not in rewrite_call["messages"][0]["content"]
 
@@ -383,3 +394,41 @@ def test_ask_rejects_an_exchange_without_answer(
 
     assert response.status_code == 422
     assert fake_messages.calls == []
+
+
+def test_ask_caches_tools_and_system_prompt_and_the_growing_conversation(
+    client: TestClient, fake_messages: FakeMessages
+) -> None:
+    client.post("/ask", json={"question": "How do I start a portal?"})
+
+    [call] = fake_messages.calls
+    [system_block] = call["system"]
+    assert system_block["cache_control"] == {"type": "ephemeral"}
+    assert call["cache_control"] == {"type": "ephemeral"}
+
+
+def test_ask_caches_the_history_up_to_the_last_answer_only(
+    client: TestClient, fake_messages: FakeMessages
+) -> None:
+    history = [
+        FIRST_EXCHANGE,
+        {"question": "How do I configure it?", "answer": "Set the theme."},
+    ]
+
+    client.post("/ask", json={"question": "Which Node.js version?", "history": history})
+
+    [call] = fake_messages.calls
+    first_answer, last_answer = call["messages"][1], call["messages"][3]
+    assert first_answer == {"role": "assistant", "content": "It builds portal shells."}
+    assert last_answer["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert call["messages"][4] == {"role": "user", "content": "Which Node.js version?"}
+
+
+def test_ask_does_not_cache_the_follow_up_rewrite(
+    client: TestClient, fake_messages: FakeMessages
+) -> None:
+    client.post("/ask", json={"question": "How do I configure it?", "history": [FIRST_EXCHANGE]})
+
+    [rewrite_call] = fake_messages.rewrite_calls
+    assert "cache_control" not in rewrite_call
+    assert rewrite_call["system"] == REWRITE_SYSTEM_PROMPT

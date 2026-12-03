@@ -18,6 +18,7 @@ from tests.fakes import (
     FakeSearch,
     chunk_match,
     get_readme_call,
+    system_text,
 )
 
 pytestmark = pytest.mark.usefixtures("fake_search")
@@ -128,7 +129,7 @@ def test_ask_stream_offers_both_tools(
 
     [call] = fake_messages.calls
     assert [tool["name"] for tool in call["tools"]] == ["get_readme", "search_docs"]
-    assert "with the search_docs tool" in call["system"]
+    assert "with the search_docs tool" in system_text(call)
 
 
 def test_ask_stream_announces_tool_call_and_streams_answer_after_reading_readme(
@@ -292,6 +293,26 @@ def test_ask_stream_continues_the_conversation_with_sources_for_the_rewritten_fo
     [call] = fake_messages.calls
     assert call["messages"][:2] == [
         {"role": "user", "content": "What is portal-ui-lib for?"},
-        {"role": "assistant", "content": "It builds portal shells."},
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "It builds portal shells.",
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
+        },
     ]
     assert call["messages"][2]["content"].endswith("How do I configure it?")
+
+
+def test_ask_stream_caches_tools_and_system_prompt_and_the_growing_conversation(
+    client: TestClient, fake_messages: FakeStreamingMessages
+) -> None:
+    client.post("/ask/stream", json={"question": "What is portal-ui-lib?"})
+
+    [call] = fake_messages.calls
+    [system_block] = call["system"]
+    assert system_block["cache_control"] == {"type": "ephemeral"}
+    assert call["cache_control"] == {"type": "ephemeral"}

@@ -1,8 +1,14 @@
 from collections.abc import Sequence
 
-from anthropic.types.beta import BetaMessageParam
+from anthropic.types.beta import (
+    BetaCacheControlEphemeralParam,
+    BetaMessageParam,
+    BetaTextBlockParam,
+)
 
 from openmfp_copilot.ask.models import Exchange
+
+CACHE_UNTIL_HERE: BetaCacheControlEphemeralParam = {"type": "ephemeral"}
 
 REWRITE_SYSTEM_PROMPT = (
     "You turn a developer's follow-up question about the OpenMFP and Platform Mesh libraries "
@@ -21,8 +27,19 @@ def exchange_messages(exchange: Exchange) -> list[BetaMessageParam]:
     ]
 
 
+def cached_text(text: str) -> BetaTextBlockParam:
+    return {"type": "text", "text": text, "cache_control": CACHE_UNTIL_HERE}
+
+
 def history_messages(history: Sequence[Exchange]) -> list[BetaMessageParam]:
-    return [message for exchange in history for message in exchange_messages(exchange)]
+    if not history:
+        return []
+    *earlier, last = history
+    return [
+        *(message for exchange in earlier for message in exchange_messages(exchange)),
+        {"role": "user", "content": last.question},
+        {"role": "assistant", "content": [cached_text(last.answer)]},
+    ]
 
 
 def build_rewrite_prompt(question: str, history: Sequence[Exchange]) -> str:
