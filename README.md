@@ -3,7 +3,7 @@
 An AI copilot that answers developer questions about the [OpenMFP](https://github.com/openmfp) and [Platform Mesh](https://github.com/platform-mesh) libraries and portal apps, grounded in their documentation.
 
 - **Question answering with RAG**: the READMEs of the covered repositories are split into chunks, embedded with [Voyage AI](https://www.voyageai.com) and stored in PostgreSQL with [pgvector](https://github.com/pgvector/pgvector). Each question gets the closest chunks as context, and Claude can search again or read a whole README with tools.
-- **Web UI**: a React page that streams the answer as markdown, shows the tool calls and lists the sources.
+- **Web UI**: a React chat that streams each answer as markdown, shows the tool calls and lists the sources. Follow-up questions are answered in the context of the conversation; "New conversation" starts over.
 - **MCP server**: the same documentation tools for MCP clients such as Claude Code, over stdio or HTTP.
 - **Two implementations**: a hand-written tool loop on the Anthropic SDK (`/ask`) and a LangGraph agent built with LangChain (`/agent/ask`), for comparison.
 
@@ -66,7 +66,7 @@ pnpm install
 pnpm dev                                          # http://localhost:5173
 ```
 
-Open http://localhost:5173 and ask, for example, "How do I build both server libraries?".
+Open http://localhost:5173 and ask, for example, "How do I build both server libraries?", then a follow-up such as "Which Node.js version do they need?".
 
 ## Configuration
 

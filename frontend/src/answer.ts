@@ -17,7 +17,10 @@ export type AnswerAction =
   | AskEvent
   | { type: 'start' }
   | { type: 'stopped' }
+  | { type: 'ended' }
   | { type: 'failed'; detail: string }
+
+export const ENDED_EARLY_DETAIL = 'The answer ended before it was finished.'
 
 export const initialAnswer: AnswerState = {
   status: 'idle',
@@ -41,6 +44,10 @@ export function answerReducer(state: AnswerState, action: AnswerAction): AnswerS
       return { ...state, status: 'done' }
     case 'stopped':
       return state.status === 'streaming' ? { ...state, status: 'stopped' } : state
+    case 'ended':
+      return state.status === 'streaming'
+        ? { ...state, status: 'error', error: ENDED_EARLY_DETAIL }
+        : state
     case 'error':
     case 'failed':
       return { ...state, status: 'error', error: action.detail }

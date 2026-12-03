@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Source } from './api/ask'
 import {
+  ENDED_EARLY_DETAIL,
   EXAMPLE_QUESTIONS,
   answerReducer,
   describeToolCall,
@@ -79,6 +80,26 @@ describe('stopping', () => {
     const finished = replay({ type: 'start' }, { type: 'delta', text: 'Done' }, { type: 'done' })
 
     expect(answerReducer(finished, { type: 'stopped' })).toBe(finished)
+  })
+})
+
+describe('ending the stream', () => {
+  it('records an error when the stream closes before done or error', () => {
+    expect(replay({ type: 'start' }, { type: 'delta', text: 'Half' }, { type: 'ended' })).toMatchObject({
+      status: 'error',
+      text: 'Half',
+      error: ENDED_EARLY_DETAIL,
+    })
+  })
+
+  it('does not change a finished, stopped or failed answer', () => {
+    const finished = replay({ type: 'start' }, { type: 'done' })
+    const stopped = replay({ type: 'start' }, { type: 'stopped' })
+    const failed = replay({ type: 'start' }, { type: 'error', detail: 'max_tokens' })
+
+    expect(answerReducer(finished, { type: 'ended' })).toBe(finished)
+    expect(answerReducer(stopped, { type: 'ended' })).toBe(stopped)
+    expect(answerReducer(failed, { type: 'ended' })).toBe(failed)
   })
 })
 
