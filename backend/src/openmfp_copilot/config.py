@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     voyage_api_key: SecretStr | None = None
     voyage_model: str = "voyage-4"
     rag_top_k: PositiveInt = 8
+    conversation_token_budget: PositiveInt = 20_000
 
     database_url: PostgresDsn = PostgresDsn(
         "postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot"

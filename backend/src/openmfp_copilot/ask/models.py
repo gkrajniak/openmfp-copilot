@@ -6,9 +6,26 @@ from pydantic import BaseModel, Field
 from openmfp_copilot.documents.repository import ChunkMatch
 from openmfp_copilot.libraries.models import Organization
 
+QUESTION_MAX_LENGTH = 2000
+
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=2000)
+    question: str = Field(min_length=1, max_length=QUESTION_MAX_LENGTH)
+
+
+class Exchange(BaseModel):
+    question: str = Field(min_length=1, max_length=QUESTION_MAX_LENGTH)
+    answer: str = Field(min_length=1)
+
+
+class ConversationRequest(AskRequest):
+    history: list[Exchange] = Field(default_factory=list)
+
+
+class StandaloneQuestion(BaseModel):
+    question: str = Field(
+        description="The last question rewritten so it can be understood without the conversation."
+    )
 
 
 class Answer(BaseModel):

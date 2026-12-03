@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from openmfp_copilot.api.dependencies import AskServiceDep
-from openmfp_copilot.ask.models import Answer, AskRequest, Sources, TextDelta, ToolCall
+from openmfp_copilot.ask.models import Answer, ConversationRequest, Sources, TextDelta, ToolCall
 from openmfp_copilot.ask.service import AnswerUnavailableError
 from openmfp_copilot.documents.chunking import heading_path
 
@@ -15,9 +15,9 @@ API_FAILURE_DETAIL = "The Claude API request failed"
 
 
 @router.post("/ask", responses={status.HTTP_502_BAD_GATEWAY: {"description": "No answer"}})
-async def ask(request: AskRequest, service: AskServiceDep) -> Answer:
+async def ask(request: ConversationRequest, service: AskServiceDep) -> Answer:
     try:
-        return await service.ask(request.question)
+        return await service.ask(request.question, request.history)
     except AnswerUnavailableError as error:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from error
     except anthropic.APIError as error:
@@ -25,9 +25,11 @@ async def ask(request: AskRequest, service: AskServiceDep) -> Answer:
 
 
 @router.post("/ask/stream", response_class=EventSourceResponse)
-async def ask_stream(request: AskRequest, service: AskServiceDep) -> AsyncIterator[ServerSentEvent]:
+async def ask_stream(
+    request: ConversationRequest, service: AskServiceDep
+) -> AsyncIterator[ServerSentEvent]:
     try:
-        async for event in service.stream(request.question):
+        async for event in service.stream(request.question, request.history):
             match event:
                 case Sources(chunks=chunks):
                     yield ServerSentEvent(

@@ -5,7 +5,21 @@ from collections.abc import AsyncIterator, Iterable, Sequence
 from anthropic import AsyncAnthropic
 from anthropic.types.beta import BetaMessageParam, BetaToolResultBlockParam, BetaToolUseBlock
 
-from openmfp_copilot.ask.models import Answer, Sources, StreamEvent, TextDelta, ToolCall
+from openmfp_copilot.ask.conversation import (
+    REWRITE_SYSTEM_PROMPT,
+    build_rewrite_prompt,
+    exchange_messages,
+    history_messages,
+)
+from openmfp_copilot.ask.models import (
+    Answer,
+    Exchange,
+    Sources,
+    StandaloneQuestion,
+    StreamEvent,
+    TextDelta,
+    ToolCall,
+)
 from openmfp_copilot.ask.tools import GET_README_TOOL_NAME, SEARCH_DOCS_TOOL_NAME, ToolExecutor
 from openmfp_copilot.config import Effort
 from openmfp_copilot.documents.repository import ChunkMatch
@@ -66,6 +80,7 @@ class AskService:
         tools: ToolExecutor,
         search: DocumentSearch,
         top_k: int,
+        token_budget: int,
     ) -> None:
         self._client = client
         self._model = model
@@ -73,6 +88,7 @@ class AskService:
         self._tools = tools
         self._search = search
         self._top_k = top_k
+        self._token_budget = token_budget
         self._system_prompt = build_system_prompt(libraries)
 
     async def _retrieve(self, question: str) -> list[ChunkMatch]:
@@ -82,11 +98,77 @@ class AskService:
             logger.warning("Retrieval failed; answering without documentation", exc_info=True)
             return []
 
-    async def ask(self, question: str) -> Answer:
-        matches = await self._retrieve(question)
+    async def _count_tokens(
+        self, messages: list[BetaMessageParam], *, include_prompt: bool = False
+    ) -> int:
+        if include_prompt:
+            result = await self._client.beta.messages.count_tokens(
+                model=self._model,
+                system=self._system_prompt,
+                tools=self._tools.definitions,
+                messages=messages,
+            )
+        else:
+            result = await self._client.beta.messages.count_tokens(
+                model=self._model, messages=messages
+            )
+        return result.input_tokens
+
+    async def _fit_history(self, question: str, history: Sequence[Exchange]) -> Sequence[Exchange]:
+        if not history:
+            return history
+        prompt_tokens, *exchange_tokens = await asyncio.gather(
+            self._count_tokens([{"role": "user", "content": question}], include_prompt=True),
+            *(self._count_tokens(exchange_messages(exchange)) for exchange in history),
+        )
+        total = prompt_tokens + sum(exchange_tokens)
+        dropped = 0
+        while dropped < len(exchange_tokens) and total > self._token_budget:
+            total -= exchange_tokens[dropped]
+            dropped += 1
+        if dropped:
+            logger.info(
+                "Dropped the %d oldest of %d exchanges to fit %d tokens",
+                dropped,
+                len(history),
+                self._token_budget,
+            )
+        return history[dropped:]
+
+    async def _search_query(self, question: str, history: Sequence[Exchange]) -> str:
+        if not history:
+            return question
+        response = await self._client.beta.messages.parse(
+            model=self._model,
+            max_tokens=MAX_TOKENS,
+            system=REWRITE_SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": build_rewrite_prompt(question, history)}],
+            output_format=StandaloneQuestion,
+            output_config={"effort": self._effort},
+            betas=[FALLBACK_BETA],
+            fallbacks="default",
+        )
+        if response.stop_reason != "end_turn" or response.parsed_output is None:
+            logger.warning(
+                "Could not rewrite the follow-up (%s); searching with it as asked",
+                response.stop_reason,
+            )
+            return question
+        return response.parsed_output.question
+
+    async def _start(
+        self, question: str, history: Sequence[Exchange]
+    ) -> tuple[list[ChunkMatch], list[BetaMessageParam]]:
+        kept = await self._fit_history(question, history)
+        matches = await self._retrieve(await self._search_query(question, kept))
         messages: list[BetaMessageParam] = [
-            {"role": "user", "content": build_user_message(question, matches)}
+            *history_messages(kept),
+            {"role": "user", "content": build_user_message(question, matches)},
         ]
+        return matches, messages
+
+    async def ask(self, question: str, history: Sequence[Exchange] = ()) -> Answer:
+        _, messages = await self._start(question, history)
 
         for tool_round in range(MAX_TOOL_ROUNDS + 1):
             response = await self._client.beta.messages.parse(
@@ -116,12 +198,11 @@ class AskService:
 
         raise AnswerUnavailableError("too many tool calls")
 
-    async def stream(self, question: str) -> AsyncIterator[StreamEvent]:
-        matches = await self._retrieve(question)
+    async def stream(
+        self, question: str, history: Sequence[Exchange] = ()
+    ) -> AsyncIterator[StreamEvent]:
+        matches, messages = await self._start(question, history)
         yield Sources(matches)
-        messages: list[BetaMessageParam] = [
-            {"role": "user", "content": build_user_message(question, matches)}
-        ]
 
         for tool_round in range(MAX_TOOL_ROUNDS + 1):
             async with self._client.beta.messages.stream(
