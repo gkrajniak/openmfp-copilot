@@ -9,6 +9,11 @@ export interface Source {
   distance: number
 }
 
+export interface Exchange {
+  question: string
+  answer: string
+}
+
 export type AskEvent =
   | { type: 'sources'; sources: Source[] }
   | { type: 'tool_call'; name: string; input: Record<string, unknown> }
@@ -49,12 +54,13 @@ export function toAskEvent(message: SseMessage): AskEvent | undefined {
 
 export async function* askStream(
   question: string,
+  history: Exchange[],
   signal?: AbortSignal,
 ): AsyncGenerator<AskEvent> {
   const response = await fetch(`${API_BASE_URL}/ask/stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify({ question, history }),
     signal,
   })
   if (!response.ok || !response.body) {

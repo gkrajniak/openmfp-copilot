@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { toAskEvent } from './ask'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { askStream, toAskEvent } from './ask'
 
 describe('toAskEvent', () => {
   it('maps every event the backend sends', () => {
@@ -35,5 +35,30 @@ describe('toAskEvent', () => {
 
   it('ignores unknown events', () => {
     expect(toAskEvent({ event: 'ping', data: '{}' })).toBeUndefined()
+  })
+})
+
+describe('askStream', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('posts the question with the earlier exchanges and yields the events', async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init: RequestInit) =>
+        new Response('event: delta\ndata: {"text": "Set the theme."}\n\nevent: done\ndata: {}\n\n'),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const history = [{ question: 'What is portal-ui-lib?', answer: 'It builds portals.' }]
+
+    const events = []
+    for await (const event of askStream('How do I configure it?', history)) {
+      events.push(event)
+    }
+
+    expect(events).toEqual([{ type: 'delta', text: 'Set the theme.' }, { type: 'done' }])
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('http://localhost:8000/ask/stream')
+    expect(JSON.parse(init.body as string)).toEqual({ question: 'How do I configure it?', history })
   })
 })
