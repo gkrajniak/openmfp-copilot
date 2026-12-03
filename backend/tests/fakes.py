@@ -1,9 +1,14 @@
 from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
 
 from anthropic.types.beta import BetaToolUseBlock
 
+from openmfp_copilot.ask.models import StandaloneQuestion
 from openmfp_copilot.documents.repository import ChunkMatch, SourceKey
 from openmfp_copilot.libraries.models import Organization
+
+STANDALONE_QUESTION = "How do I configure portal-ui-lib?"
 
 
 def get_readme_call(organization: str, name: str, tool_use_id: str = "toolu_1") -> BetaToolUseBlock:
@@ -43,3 +48,25 @@ def chunk_match(
         content=f"{organization}/{repository} > {heading}\n\n{body}",
         distance=distance,
     )
+
+
+@dataclass
+class FakeConversationApi:
+    standalone_question: str = STANDALONE_QUESTION
+    rewrite_stop_reason: str = "end_turn"
+    rewrite_calls: list[dict[str, Any]] = field(default_factory=list)
+    count_calls: list[dict[str, Any]] = field(default_factory=list)
+
+    async def count_tokens(self, **kwargs: Any) -> SimpleNamespace:
+        self.count_calls.append(kwargs)
+        characters = sum(len(str(message["content"])) for message in kwargs["messages"])
+        return SimpleNamespace(input_tokens=characters)
+
+    def rewrite(self, **kwargs: Any) -> SimpleNamespace:
+        self.rewrite_calls.append(kwargs)
+        parsed = (
+            StandaloneQuestion(question=self.standalone_question)
+            if self.rewrite_stop_reason == "end_turn"
+            else None
+        )
+        return SimpleNamespace(stop_reason=self.rewrite_stop_reason, parsed_output=parsed)

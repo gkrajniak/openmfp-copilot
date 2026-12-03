@@ -80,6 +80,7 @@ The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or t
 | `OPENMFP_COPILOT_VOYAGE_API_KEY` | none | Voyage AI API key; falls back to `VOYAGE_API_KEY` |
 | `OPENMFP_COPILOT_VOYAGE_MODEL` | `voyage-4` | Embedding model (1024 dimensions) |
 | `OPENMFP_COPILOT_RAG_TOP_K` | `8` | Chunks retrieved per question and per `search_docs` call |
+| `OPENMFP_COPILOT_CONVERSATION_TOKEN_BUDGET` | `20000` | Input tokens for system prompt, tools, history and question in `/ask`; above it the oldest exchanges are dropped |
 | `OPENMFP_COPILOT_DATABASE_URL` | `postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot` | PostgreSQL connection |
 | `OPENMFP_COPILOT_CORS_ORIGINS` | `["http://localhost:5173"]` | Browser origins allowed to call the API |
 | `OPENMFP_COPILOT_ENVIRONMENT` | `local` | `local`, `test` or `production` |
@@ -104,7 +105,7 @@ Interactive docs: http://localhost:8000/docs
 | `POST /agent/ask` | Answer from the LangGraph agent: `{"answer", "sources", "tool_calls"}` |
 | `POST /mcp` | MCP server over Streamable HTTP, see [MCP server](#mcp-server) |
 
-All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails.
+All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`.
 
 ```bash
 curl -s localhost:8000/ask -H 'content-type: application/json' \
@@ -113,6 +114,10 @@ curl -s localhost:8000/ask -H 'content-type: application/json' \
 curl -sN localhost:8000/ask/stream -H 'content-type: application/json' \
   -d '{"question": "What is portal-ui-lib for?"}'
 
+curl -s localhost:8000/ask -H 'content-type: application/json' \
+  -d '{"question": "How do I set it up for local development?",
+       "history": [{"question": "What is portal-ui-lib for?", "answer": "It sets up an Angular portal."}]}'
+
 curl -s localhost:8000/agent/ask -H 'content-type: application/json' \
   -d '{"question": "How do I build both server libraries?"}'
 ```
@@ -120,6 +125,8 @@ curl -s localhost:8000/agent/ask -H 'content-type: application/json' \
 ### How a question is answered
 
 Before calling Claude, the backend embeds the question and puts the closest chunks into the prompt. Claude can then search the chunks again with the `search_docs` tool, or read a whole README from GitHub with `get_readme` (GitHub allows 60 unauthenticated requests per hour). After 5 tool rounds the request fails with "too many tool calls". If the retrieval fails (Voyage or database down), the question is answered without chunks.
+
+With a history, the backend first counts the tokens of the system prompt, tools, question and each earlier exchange with the Claude token counting endpoint, and drops the oldest exchanges until they fit `CONVERSATION_TOKEN_BUDGET` (the retrieved chunks are not counted). A follow-up such as "How do I configure it?" finds nothing on its own, so a short extra Claude call rewrites it into a standalone question ("How do I configure portal-ui-lib?") using the kept exchanges, and that question is used for retrieval. Claude itself gets the exchanges as earlier messages and the question as asked. If the rewrite is refused or cut off, retrieval uses the question as asked.
 
 `/ask/stream` sends these events:
 

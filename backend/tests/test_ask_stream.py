@@ -12,7 +12,13 @@ from fastapi.testclient import TestClient
 
 from openmfp_copilot.api.dependencies import get_anthropic_client
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS
-from tests.fakes import FakeSearch, chunk_match, get_readme_call
+from tests.fakes import (
+    STANDALONE_QUESTION,
+    FakeConversationApi,
+    FakeSearch,
+    chunk_match,
+    get_readme_call,
+)
 
 pytestmark = pytest.mark.usefixtures("fake_search")
 
@@ -55,10 +61,13 @@ class FakeStream:
 
 
 @dataclass
-class FakeStreamingMessages:
+class FakeStreamingMessages(FakeConversationApi):
     rounds: list[StreamRound] = field(default_factory=lambda: [StreamRound(["Hello ", "world"])])
     error: Exception | None = None
     calls: list[dict[str, Any]] = field(default_factory=list)
+
+    async def parse(self, **kwargs: Any) -> SimpleNamespace:
+        return self.rewrite(**kwargs)
 
     def stream(self, **kwargs: Any) -> FakeStream:
         self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
@@ -266,3 +275,23 @@ def test_ask_stream_answers_without_documentation_when_retrieval_fails(
         ("delta", {"text": "world"}),
         ("done", {}),
     ]
+
+
+def test_ask_stream_continues_the_conversation_with_sources_for_the_rewritten_follow_up(
+    client: TestClient, fake_messages: FakeStreamingMessages, fake_search: FakeSearch
+) -> None:
+    fake_search.matches = [chunk_match("portal-ui-lib", "Configuration", "Set the theme.")]
+    history = [{"question": "What is portal-ui-lib for?", "answer": "It builds portal shells."}]
+
+    response = client.post(
+        "/ask/stream", json={"question": "How do I configure it?", "history": history}
+    )
+
+    assert fake_search.calls == [(STANDALONE_QUESTION, 8)]
+    assert parse_events(response.text)[0][0] == "sources"
+    [call] = fake_messages.calls
+    assert call["messages"][:2] == [
+        {"role": "user", "content": "What is portal-ui-lib for?"},
+        {"role": "assistant", "content": "It builds portal shells."},
+    ]
+    assert call["messages"][2]["content"].endswith("How do I configure it?")

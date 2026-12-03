@@ -10,10 +10,18 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from openmfp_copilot.api.dependencies import get_anthropic_client
-from openmfp_copilot.ask.models import Answer
+from openmfp_copilot.ask.conversation import REWRITE_SYSTEM_PROMPT
+from openmfp_copilot.ask.models import Answer, StandaloneQuestion
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS
+from openmfp_copilot.config import Settings
 from openmfp_copilot.libraries.models import Organization
-from tests.fakes import FakeSearch, chunk_match, get_readme_call
+from tests.fakes import (
+    STANDALONE_QUESTION,
+    FakeConversationApi,
+    FakeSearch,
+    chunk_match,
+    get_readme_call,
+)
 
 pytestmark = pytest.mark.usefixtures("fake_search")
 
@@ -41,12 +49,14 @@ def tool_use_response(*tool_uses: BetaToolUseBlock) -> SimpleNamespace:
 
 
 @dataclass
-class FakeMessages:
+class FakeMessages(FakeConversationApi):
     responses: list[SimpleNamespace] = field(default_factory=lambda: [answer_response()])
     error: Exception | None = None
     calls: list[dict[str, Any]] = field(default_factory=list)
 
     async def parse(self, **kwargs: Any) -> SimpleNamespace:
+        if kwargs["output_format"] is StandaloneQuestion:
+            return self.rewrite(**kwargs)
         self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
         if self.error is not None:
             raise self.error
@@ -250,3 +260,126 @@ def test_ask_answers_without_documentation_when_retrieval_fails(
     assert response.status_code == 200
     [call] = fake_messages.calls
     assert call["messages"] == [{"role": "user", "content": "Which Node.js version?"}]
+
+
+FIRST_EXCHANGE = {"question": "What is portal-ui-lib for?", "answer": "It builds portal shells."}
+
+
+def test_ask_sends_earlier_exchanges_before_the_question(
+    client: TestClient, fake_messages: FakeMessages
+) -> None:
+    client.post("/ask", json={"question": "How do I configure it?", "history": [FIRST_EXCHANGE]})
+
+    [call] = fake_messages.calls
+    assert call["messages"] == [
+        {"role": "user", "content": "What is portal-ui-lib for?"},
+        {"role": "assistant", "content": "It builds portal shells."},
+        {"role": "user", "content": "How do I configure it?"},
+    ]
+
+
+def test_ask_searches_with_the_follow_up_rewritten_from_the_history(
+    client: TestClient, fake_messages: FakeMessages, fake_search: FakeSearch
+) -> None:
+    client.post("/ask", json={"question": "How do I configure it?", "history": [FIRST_EXCHANGE]})
+
+    [rewrite_call] = fake_messages.rewrite_calls
+    assert rewrite_call["system"] == REWRITE_SYSTEM_PROMPT
+    assert rewrite_call["messages"] == [
+        {
+            "role": "user",
+            "content": (
+                "<conversation>\n<question>\nWhat is portal-ui-lib for?\n</question>\n"
+                "<answer>\nIt builds portal shells.\n</answer>\n</conversation>\n\n"
+                "<follow_up>\nHow do I configure it?\n</follow_up>"
+            ),
+        }
+    ]
+    assert fake_search.calls == [(STANDALONE_QUESTION, 8)]
+    assert fake_messages.calls[0]["messages"][-1]["content"] == "How do I configure it?"
+
+
+def test_ask_neither_rewrites_nor_counts_tokens_without_history(
+    client: TestClient, fake_messages: FakeMessages, fake_search: FakeSearch
+) -> None:
+    client.post("/ask", json={"question": "What is portal-ui-lib for?"})
+
+    assert fake_messages.rewrite_calls == []
+    assert fake_messages.count_calls == []
+    assert fake_search.calls == [("What is portal-ui-lib for?", 8)]
+
+
+@pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])
+def test_ask_searches_with_the_question_as_asked_when_the_rewrite_fails(
+    client: TestClient, fake_messages: FakeMessages, fake_search: FakeSearch, stop_reason: str
+) -> None:
+    fake_messages.rewrite_stop_reason = stop_reason
+
+    response = client.post(
+        "/ask", json={"question": "How do I configure it?", "history": [FIRST_EXCHANGE]}
+    )
+
+    assert response.status_code == 200
+    assert fake_search.calls == [("How do I configure it?", 8)]
+
+
+def test_ask_counts_the_question_with_system_prompt_and_tools(
+    client: TestClient, fake_messages: FakeMessages
+) -> None:
+    client.post("/ask", json={"question": "How do I configure it?", "history": [FIRST_EXCHANGE]})
+
+    prompt_call, exchange_call = fake_messages.count_calls
+    assert prompt_call["model"] == "claude-haiku-5-5"
+    assert "openmfp/portal-ui-lib (ui)" in prompt_call["system"]
+    assert [tool["name"] for tool in prompt_call["tools"]] == ["get_readme", "search_docs"]
+    assert prompt_call["messages"] == [{"role": "user", "content": "How do I configure it?"}]
+    assert "system" not in exchange_call
+    assert exchange_call["messages"] == [
+        {"role": "user", "content": "What is portal-ui-lib for?"},
+        {"role": "assistant", "content": "It builds portal shells."},
+    ]
+
+
+def test_ask_drops_the_oldest_exchanges_over_the_token_budget(
+    client: TestClient, fake_messages: FakeMessages, settings: Settings
+) -> None:
+    settings.conversation_token_budget = 35
+    history = [
+        {"question": "a" * 10, "answer": "b" * 10},
+        {"question": "c" * 10, "answer": "d" * 10},
+    ]
+
+    client.post("/ask", json={"question": "e" * 10, "history": history})
+
+    [call] = fake_messages.calls
+    assert [message["content"] for message in call["messages"]] == ["c" * 10, "d" * 10, "e" * 10]
+    [rewrite_call] = fake_messages.rewrite_calls
+    assert "a" * 10 not in rewrite_call["messages"][0]["content"]
+
+
+def test_ask_drops_the_whole_history_when_the_question_alone_exceeds_the_budget(
+    client: TestClient, fake_messages: FakeMessages, fake_search: FakeSearch, settings: Settings
+) -> None:
+    settings.conversation_token_budget = 5
+
+    client.post("/ask", json={"question": "e" * 10, "history": [FIRST_EXCHANGE]})
+
+    [call] = fake_messages.calls
+    assert call["messages"] == [{"role": "user", "content": "e" * 10}]
+    assert fake_messages.rewrite_calls == []
+    assert fake_search.calls == [("e" * 10, 8)]
+
+
+def test_ask_rejects_an_exchange_without_answer(
+    client: TestClient, fake_messages: FakeMessages
+) -> None:
+    response = client.post(
+        "/ask",
+        json={
+            "question": "How do I configure it?",
+            "history": [{"question": "What?", "answer": ""}],
+        },
+    )
+
+    assert response.status_code == 422
+    assert fake_messages.calls == []

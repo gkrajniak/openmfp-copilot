@@ -72,6 +72,7 @@ def get_ask_service(
         tools=ToolExecutor(github, libraries, search, settings.rag_top_k),
         search=search,
         top_k=settings.rag_top_k,
+        token_budget=settings.conversation_token_budget,
     )
 
 
