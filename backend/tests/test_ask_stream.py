@@ -1,4 +1,3 @@
-import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -18,6 +17,7 @@ from tests.fakes import (
     FakeSearch,
     chunk_match,
     get_readme_call,
+    parse_events,
     system_text,
 )
 
@@ -82,15 +82,6 @@ def fake_messages(app: FastAPI) -> FakeStreamingMessages:
     fake_client = SimpleNamespace(beta=SimpleNamespace(messages=messages))
     app.dependency_overrides[get_anthropic_client] = lambda: fake_client
     return messages
-
-
-def parse_events(body: str) -> list[tuple[str, Any]]:
-    events = []
-    for block in body.strip().split("\n\n"):
-        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
-        if "event" in fields:
-            events.append((fields["event"], json.loads(fields["data"])))
-    return events
 
 
 def test_ask_stream_sends_text_deltas_then_done(

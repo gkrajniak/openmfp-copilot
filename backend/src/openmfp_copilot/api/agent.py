@@ -1,14 +1,21 @@
+from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
 import anthropic
 from fastapi import APIRouter, HTTPException, status
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
 
-from openmfp_copilot.agent.graph import ConversationNotFoundError
+from openmfp_copilot.agent.graph import (
+    AgentSources,
+    AgentThread,
+    AgentToolCall,
+    ConversationNotFoundError,
+)
 from openmfp_copilot.api.ask import API_FAILURE_DETAIL
 from openmfp_copilot.api.dependencies import CopilotAgentDep
-from openmfp_copilot.ask.models import AskRequest
+from openmfp_copilot.ask.models import AskRequest, TextDelta
 from openmfp_copilot.ask.service import AnswerUnavailableError
 
 router = APIRouter(tags=["agent"])
@@ -63,3 +70,33 @@ async def agent_ask(request: AgentAskRequest, agent: CopilotAgentDep) -> AgentAs
             AgentToolCallResponse(name=call.name, args=call.args) for call in result.tool_calls
         ],
     )
+
+
+@router.post("/agent/ask/stream", response_class=EventSourceResponse)
+async def agent_ask_stream(
+    request: AgentAskRequest, agent: CopilotAgentDep
+) -> AsyncIterator[ServerSentEvent]:
+    try:
+        async for event in agent.stream(request.question, request.thread_id):
+            match event:
+                case AgentThread(thread_id=thread_id):
+                    yield ServerSentEvent(event="thread", data={"thread_id": str(thread_id)})
+                case AgentSources(documents=documents):
+                    yield ServerSentEvent(
+                        event="sources",
+                        data=[
+                            AgentSource.model_validate(document.metadata).model_dump()
+                            for document in documents
+                        ],
+                    )
+                case AgentToolCall(name=name, args=args):
+                    yield ServerSentEvent(event="tool_call", data={"name": name, "input": args})
+                case TextDelta(text=text):
+                    yield ServerSentEvent(event="delta", data={"text": text})
+    except (ConversationNotFoundError, AnswerUnavailableError) as error:
+        yield ServerSentEvent(event="error", data={"detail": str(error)})
+        return
+    except anthropic.APIError:
+        yield ServerSentEvent(event="error", data={"detail": API_FAILURE_DETAIL})
+        return
+    yield ServerSentEvent(event="done", data={})
