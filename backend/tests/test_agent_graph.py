@@ -51,6 +51,8 @@ def agent(
     search: FakeSearch,
     readme: httpx2.Response | None = None,
     checkpointer: BaseCheckpointSaver[Any] | None = None,
+    summary_trigger_tokens: int = 20_000,
+    summary_keep_tokens: int = 6_000,
 ) -> CopilotAgent:
     served = readme or httpx2.Response(200, text="# Portal\n")
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: served))
@@ -60,6 +62,8 @@ def agent(
         readmes=ReadmeReader(GitHubClient(http), KNOWN_LIBRARIES),
         libraries=KNOWN_LIBRARIES,
         checkpointer=checkpointer or InMemorySaver(),
+        summary_trigger_tokens=summary_trigger_tokens,
+        summary_keep_tokens=summary_keep_tokens,
     )
 
 
@@ -304,3 +308,56 @@ async def test_agent_keeps_conversations_in_postgres_across_restarts(
         ("ai", "Node.js 22."),
         ("human", "How do I install it?"),
     ]
+
+
+LONG_ANSWER = "Node.js 22 is required. " * 25
+SUMMARY = "## Goal\nSet up portal-ui-lib.\n\n## Facts given\nNode.js 22."
+
+
+async def test_agent_summarizes_older_turns_and_keeps_the_newest_verbatim() -> None:
+    model = FakeToolCallingModel(
+        responses=[
+            AIMessage(content=LONG_ANSWER),
+            AIMessage(content=LONG_ANSWER),
+            AIMessage(content=SUMMARY),
+            AIMessage(content="npm 10."),
+        ]
+    )
+    copilot = agent(model, FakeSearch(), summary_trigger_tokens=250, summary_keep_tokens=100)
+
+    first = await copilot.ask("Which Node.js version?")
+    await copilot.ask("How do I install it?", first.thread_id)
+    third = await copilot.ask("Which npm version?", first.thread_id)
+
+    assert third.answer == "npm 10."
+    [summary_request] = model.calls[2]
+    assert "## Actions taken" in str(summary_request.content)
+    assert "Which Node.js version?" in str(summary_request.content)
+    assert "How do I install it?" in str(summary_request.content)
+    assert contents(model.calls[3]) == [
+        ("human", f"Here is a summary of the conversation to date:\n\n{SUMMARY}"),
+        ("human", "Which npm version?"),
+    ]
+
+
+async def test_agent_continues_a_turn_whose_question_was_summarized() -> None:
+    readme = chunk_match("portal-ui-lib", "Requirements", "Node.js 22. " * 100, chunk_index=10)
+    model = FakeToolCallingModel(
+        responses=[
+            tool_call("search_docs", {"query": "portal-ui-lib requirements"}),
+            AIMessage(content=SUMMARY),
+            AIMessage(content="Node.js 22."),
+        ]
+    )
+    copilot = agent(
+        model, FakeSearch(matches=[readme]), summary_trigger_tokens=250, summary_keep_tokens=100
+    )
+
+    answer = await copilot.ask("Which Node.js version?")
+
+    assert answer.answer == "Node.js 22."
+    assert answer.tool_calls == [
+        AgentToolCall("search_docs", {"query": "portal-ui-lib requirements"})
+    ]
+    assert [message.type for message in model.calls[2][1:]] == ["human", "ai", "tool"]
+    assert str(model.calls[2][1].content).startswith("Here is a summary")
