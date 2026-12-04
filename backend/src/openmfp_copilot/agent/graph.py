@@ -2,6 +2,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID, uuid4
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelCallLimitMiddleware
@@ -10,9 +11,11 @@ from langchain.tools import ToolException, tool
 from langchain_anthropic import ChatAnthropic
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, RemoveMessage
 from langchain_core.retrievers import BaseRetriever
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from openmfp_copilot.ask.service import (
     FALLBACK_BETA,
@@ -45,8 +48,15 @@ class AgentToolCall:
     args: dict[str, Any]
 
 
+class ConversationNotFoundError(Exception):
+    def __init__(self, thread_id: UUID) -> None:
+        super().__init__(f"No conversation with thread_id {thread_id}")
+        self.thread_id = thread_id
+
+
 @dataclass(frozen=True)
 class AgentAnswer:
+    thread_id: UUID
     answer: str
     sources: list[Document]
     tool_calls: list[AgentToolCall]
@@ -118,6 +128,17 @@ def build_tools(retriever: BaseRetriever, readmes: ReadmeReader) -> list[BaseToo
     return tools
 
 
+def thread_config(thread_id: UUID) -> RunnableConfig:
+    return {"configurable": {"thread_id": str(thread_id)}}
+
+
+def messages_from(messages: Sequence[BaseMessage], first_id: str) -> list[BaseMessage]:
+    for index, message in enumerate(messages):
+        if message.id == first_id:
+            return list(messages[index:])
+    return []
+
+
 class CopilotAgent:
     def __init__(
         self,
@@ -125,41 +146,65 @@ class CopilotAgent:
         retriever: BaseRetriever,
         readmes: ReadmeReader,
         libraries: Sequence[Library],
+        checkpointer: BaseCheckpointSaver[Any],
     ) -> None:
         self._retriever = retriever
+        self._checkpointer = checkpointer
         self._graph = create_agent(
             model,
             tools=build_tools(retriever, readmes),
             system_prompt=build_system_prompt(libraries),
             middleware=[ModelCallLimitMiddleware(run_limit=MAX_MODEL_CALLS, exit_behavior="error")],
+            checkpointer=checkpointer,
         )
 
-    async def ask(self, question: str) -> AgentAnswer:
+    async def ask(self, question: str, thread_id: UUID | None = None) -> AgentAnswer:
+        if thread_id is None:
+            thread_id = uuid4()
+        elif await self._checkpointer.aget_tuple(thread_config(thread_id)) is None:
+            raise ConversationNotFoundError(thread_id)
+        config = thread_config(thread_id)
         sources = await self._retrieve(question)
+        prompt = HumanMessage(build_prompt(question, sources), id=str(uuid4()))
         try:
-            result = await self._graph.ainvoke(
-                {"messages": [HumanMessage(build_prompt(question, sources))]}
-            )
+            turn = await self._run(prompt, config)
+        except Exception:
+            await self._forget(prompt, config)
+            raise
+        return AgentAnswer(
+            thread_id=thread_id,
+            answer=turn[-1].text,
+            sources=sources,
+            tool_calls=[
+                AgentToolCall(name=call["name"], args=call["args"])
+                for message in turn
+                if isinstance(message, AIMessage)
+                for call in message.tool_calls
+            ],
+        )
+
+    async def _run(self, prompt: HumanMessage, config: RunnableConfig) -> list[BaseMessage]:
+        try:
+            result = await self._graph.ainvoke({"messages": [prompt]}, config)
         except ModelCallLimitExceededError as error:
             raise AnswerUnavailableError("too many tool calls") from error
 
-        messages: list[BaseMessage] = result["messages"]
-        final = messages[-1]
+        turn = messages_from(result["messages"], str(prompt.id))
+        final = turn[-1]
         if not isinstance(final, AIMessage):
             raise AnswerUnavailableError("no answer")
         stop_reason = final.response_metadata.get("stop_reason")
         if stop_reason in UNAVAILABLE_STOP_REASONS:
             raise AnswerUnavailableError(stop_reason)
-        return AgentAnswer(
-            answer=final.text,
-            sources=sources,
-            tool_calls=[
-                AgentToolCall(name=call["name"], args=call["args"])
-                for message in messages
-                if isinstance(message, AIMessage)
-                for call in message.tool_calls
-            ],
-        )
+        return turn
+
+    async def _forget(self, prompt: HumanMessage, config: RunnableConfig) -> None:
+        state = await self._graph.aget_state(config)
+        turn = messages_from(state.values.get("messages", []), str(prompt.id))
+        if turn:
+            await self._graph.aupdate_state(
+                config, {"messages": [RemoveMessage(id=str(message.id)) for message in turn]}
+            )
 
     async def _retrieve(self, question: str) -> list[Document]:
         try:

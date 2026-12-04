@@ -102,10 +102,10 @@ Interactive docs: http://localhost:8000/docs
 | `POST /libraries` | Add a repository to the list (kept in memory until restart) |
 | `POST /ask` | Answer as JSON: `{"answer", "organization", "confidence"}` (structured output) |
 | `POST /ask/stream` | The same answer as Server-Sent Events; used by the frontend |
-| `POST /agent/ask` | Answer from the LangGraph agent: `{"answer", "sources", "tool_calls"}` |
+| `POST /agent/ask` | Answer from the LangGraph agent, which remembers the conversation: `{"thread_id", "answer", "sources", "tool_calls"}` |
 | `POST /mcp` | MCP server over Streamable HTTP, see [MCP server](#mcp-server) |
 
-All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`.
+All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`. `/agent/ask` keeps the conversation on the server instead: send the `thread_id` of an earlier answer to continue it, or leave it out to start a new one (404 for an unknown `thread_id`).
 
 ```bash
 curl -s localhost:8000/ask -H 'content-type: application/json' \
@@ -120,6 +120,9 @@ curl -s localhost:8000/ask -H 'content-type: application/json' \
 
 curl -s localhost:8000/agent/ask -H 'content-type: application/json' \
   -d '{"question": "How do I build both server libraries?"}'
+
+curl -s localhost:8000/agent/ask -H 'content-type: application/json' \
+  -d '{"question": "Which Node.js version do they need?", "thread_id": "<thread_id of the answer above>"}'
 ```
 
 ### How a question is answered
@@ -147,6 +150,8 @@ In a 3-turn conversation (`claude-haiku-5-5`), the second tool round of turn 1 r
 | `error` | `{"detail"}` |
 
 `/ask` and `/agent/ask` use the same model, retrieval, tools, prompt and limits. `/ask` is a hand-written loop on the Anthropic SDK with structured output and streaming; `/agent/ask` uses langchain's `create_agent` (a LangGraph graph) with `ChatAnthropic` and a LangChain retriever over the same chunks.
+
+`/agent/ask` remembers conversations with a LangGraph [checkpointer](https://docs.langchain.com/oss/python/langgraph/persistence): after every step of the graph it saves the agent's state, the list of messages, in Postgres under the `thread_id`, and the next question in that thread starts from the saved messages. Everything is kept: each question with the chunks retrieved for it, the tool calls and their results, and the answers. Nothing is trimmed yet, so every turn sends the whole thread to Claude again. A turn that fails (no answer, too many tool calls, Claude API error) is removed from the thread, so the next question continues from the last answer. The checkpointer creates its four `checkpoint*` tables when the backend starts, outside Alembic, and Alembic ignores tables that are not in its models.
 
 ## Documentation ingestion
 
