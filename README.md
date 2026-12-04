@@ -103,9 +103,10 @@ Interactive docs: http://localhost:8000/docs
 | `POST /ask` | Answer as JSON: `{"answer", "organization", "confidence"}` (structured output) |
 | `POST /ask/stream` | The same answer as Server-Sent Events; used by the frontend |
 | `POST /agent/ask` | Answer from the LangGraph agent, which remembers the conversation: `{"thread_id", "answer", "sources", "tool_calls"}` |
+| `POST /agent/ask/stream` | The agent's answer as Server-Sent Events |
 | `POST /mcp` | MCP server over Streamable HTTP, see [MCP server](#mcp-server) |
 
-All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`. `/agent/ask` keeps the conversation on the server instead: send the `thread_id` of an earlier answer to continue it, or leave it out to start a new one (404 for an unknown `thread_id`).
+All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`. `/agent/ask` and `/agent/ask/stream` keep the conversation on the server instead: send the `thread_id` of an earlier answer to continue it, or leave it out to start a new one (404, or an `error` event when streaming, for an unknown `thread_id`).
 
 ```bash
 curl -s localhost:8000/ask -H 'content-type: application/json' \
@@ -123,6 +124,9 @@ curl -s localhost:8000/agent/ask -H 'content-type: application/json' \
 
 curl -s localhost:8000/agent/ask -H 'content-type: application/json' \
   -d '{"question": "Which Node.js version do they need?", "thread_id": "<thread_id of the answer above>"}'
+
+curl -sN localhost:8000/agent/ask/stream -H 'content-type: application/json' \
+  -d '{"question": "How do I build both server libraries?"}'
 ```
 
 ### How a question is answered
@@ -139,10 +143,11 @@ With a history, the backend first counts the tokens of the system prompt, tools,
 
 In a 3-turn conversation (`claude-haiku-5-5`), the second tool round of turn 1 read 2,736 of its 5,692 tokens from the cache, every later answer read the tools and system prompt, and turn 3 also read the first exchange. The answer calls cost 85% of the uncached input price: the retrieved chunks are new in every turn and are saved without being reused when no tool round follows. The follow-up rewrite is not cached, because its prompt changes from the start every time.
 
-`/ask/stream` sends these events:
+`/ask/stream` and `/agent/ask/stream` send these events:
 
 | Event | Data |
 |---|---|
+| `thread` | `{"thread_id"}`, first; `/agent/ask/stream` only |
 | `sources` | Retrieved chunks: `[{"organization", "repository", "source_path", "chunk_index", "heading", "distance"}]` |
 | `tool_call` | `{"name", "input"}`, before each tool runs |
 | `delta` | `{"text"}`, a piece of the answer |
@@ -152,6 +157,8 @@ In a 3-turn conversation (`claude-haiku-5-5`), the second tool round of turn 1 r
 `/ask` and `/agent/ask` use the same model, retrieval, tools, prompt and limits. `/ask` is a hand-written loop on the Anthropic SDK with structured output and streaming; `/agent/ask` uses langchain's `create_agent` (a LangGraph graph) with `ChatAnthropic` and a LangChain retriever over the same chunks.
 
 `/agent/ask` remembers conversations with a LangGraph [checkpointer](https://docs.langchain.com/oss/python/langgraph/persistence): after every step of the graph it saves the agent's state, the list of messages, in Postgres under the `thread_id`, and the next question in that thread starts from the saved messages. Everything is kept: each question with the chunks retrieved for it, the tool calls and their results, and the answers. A turn that fails (no answer, too many tool calls, Claude API error) is removed from the thread, so the next question continues from the last answer. The checkpointer creates its four `checkpoint*` tables when the backend starts, outside Alembic, and Alembic ignores tables that are not in its models.
+
+`/agent/ask/stream` uses two of LangGraph's stream modes at once: `messages` gives the answer token by token (only from the agent's model step; the summary call is tagged `nostream`), and `updates` gives each finished model step, with complete tool calls and the stop reason. When the client disconnects (Stop in the UI), the text streamed so far is saved as the answer, replacing the turn's tool calls and results, so the agent remembers what the developer saw. A stopped turn without text is removed. The save runs in a shielded cancel scope, because after a disconnect every other `await` in the request is cancelled. A tool that was running keeps going in the background, and LangGraph discards its result.
 
 Each turn adds about 2,400–4,300 tokens to the thread, mostly the retrieved chunks and the answer, and the whole thread is sent to Claude on every model call. LangChain's `SummarizationMiddleware` keeps it small: before each model call it estimates the thread's tokens (characters ÷ 3.3 for Claude), and above `CONVERSATION_TOKEN_BUDGET` an extra Claude call summarizes everything except the newest ~6,000 tokens. The summary then replaces those messages in the stored thread. Tool calls are never separated from their results. The summary prompt asks for the developer's goal, the facts given, actions taken (always "None" for now, kept for when the agent can make changes) and open questions, and the whole older part is summarized, earlier summaries included. Because the check runs before every model call, a large tool result can summarize the current question too. The turn then continues after the summary. In a 7-turn conversation (`claude-haiku-5-5`), turn 6 read 18,690 tokens. Turn 7 pushed the thread past the budget, turns 1–6 were summarized, and Claude read 8,054 tokens.
 

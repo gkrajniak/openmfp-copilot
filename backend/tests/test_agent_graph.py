@@ -1,7 +1,10 @@
+import asyncio
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
 
+import anyio
 import httpx2
 import pytest
 from langchain_core.callbacks import CallbackManagerForLLMRun
@@ -13,10 +16,19 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field, PostgresDsn
 
 from openmfp_copilot.agent.checkpoints import postgres_checkpoints
-from openmfp_copilot.agent.graph import AgentToolCall, ConversationNotFoundError, CopilotAgent
+from openmfp_copilot.agent.graph import (
+    AgentEvent,
+    AgentSources,
+    AgentThread,
+    AgentToolCall,
+    ConversationNotFoundError,
+    CopilotAgent,
+)
 from openmfp_copilot.agent.retriever import DocumentChunkRetriever
+from openmfp_copilot.ask.models import TextDelta
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS, AnswerUnavailableError
 from openmfp_copilot.documents.readme import ReadmeReader
+from openmfp_copilot.documents.repository import ChunkMatch
 from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.libraries.models import Organization
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
@@ -361,3 +373,146 @@ async def test_agent_continues_a_turn_whose_question_was_summarized() -> None:
     ]
     assert [message.type for message in model.calls[2][1:]] == ["human", "ai", "tool"]
     assert str(model.calls[2][1].content).startswith("Here is a summary")
+
+
+async def collect(
+    copilot: CopilotAgent, question: str, thread_id: UUID | None = None
+) -> list[AgentEvent]:
+    return [event async for event in copilot.stream(question, thread_id)]
+
+
+@dataclass
+class HangingToolSearch(FakeSearch):
+    tool_started: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def search(self, question: str, limit: int | None) -> list[ChunkMatch]:
+        if len(self.calls) == 1:
+            self.calls.append((question, limit))
+            self.tool_started.set()
+            await asyncio.Event().wait()
+        return await super().search(question, limit)
+
+
+async def stop_during_tool_call(
+    copilot: CopilotAgent, search: HangingToolSearch
+) -> list[AgentEvent]:
+    events: list[AgentEvent] = []
+
+    async def consume() -> None:
+        async for event in copilot.stream("Which Node.js version?"):
+            events.append(event)
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(consume)
+        await search.tool_started.wait()
+        tasks.cancel_scope.cancel()
+    return events
+
+
+async def test_agent_streams_the_thread_sources_tool_calls_and_text() -> None:
+    model = FakeToolCallingModel(
+        responses=[
+            tool_call("search_docs", {"query": "portal-ui-lib requirements"}),
+            AIMessage(content="Node.js 22."),
+        ]
+    )
+
+    events = await collect(
+        agent(model, FakeSearch(matches=[REQUIREMENTS])), "Which Node.js version?"
+    )
+
+    [thread, sources, *rest] = events
+    assert isinstance(thread, AgentThread)
+    assert isinstance(sources, AgentSources)
+    assert [document.id for document in sources.documents] == ["openmfp/portal-ui-lib/README#10"]
+    assert rest == [
+        AgentToolCall("search_docs", {"query": "portal-ui-lib requirements"}),
+        TextDelta("Node.js 22."),
+    ]
+
+
+async def test_agent_streams_follow_ups_in_the_same_thread() -> None:
+    model = FakeToolCallingModel(
+        responses=[AIMessage(content="Node.js 22."), AIMessage(content="Use nvm install 22.")]
+    )
+    copilot = agent(model, FakeSearch())
+
+    [first, *_] = await collect(copilot, "Which Node.js version?")
+    assert isinstance(first, AgentThread)
+    events = await collect(copilot, "How do I install it?", first.thread_id)
+
+    assert events[0] == AgentThread(first.thread_id)
+    assert events[-1] == TextDelta("Use nvm install 22.")
+    assert contents(model.calls[1]) == [
+        ("human", "Which Node.js version?"),
+        ("ai", "Node.js 22."),
+        ("human", "How do I install it?"),
+    ]
+
+
+async def test_agent_stream_rejects_a_thread_id_it_did_not_create() -> None:
+    model = FakeToolCallingModel(responses=[AIMessage(content="Node.js 22.")])
+
+    with pytest.raises(ConversationNotFoundError):
+        await collect(agent(model, FakeSearch()), "Which Node.js version?", uuid4())
+
+    assert model.calls == []
+
+
+async def test_agent_stream_forgets_a_refused_turn() -> None:
+    refusal = AIMessage(content="", response_metadata={"stop_reason": "refusal"})
+    model = FakeToolCallingModel(
+        responses=[AIMessage(content="Node.js 22."), refusal, AIMessage(content="Use nvm.")]
+    )
+    copilot = agent(model, FakeSearch())
+    first = await copilot.ask("Which Node.js version?")
+
+    with pytest.raises(AnswerUnavailableError, match="refusal"):
+        await collect(copilot, "Something unsafe", first.thread_id)
+    await copilot.ask("How do I install it?", first.thread_id)
+
+    assert contents(model.calls[2]) == [
+        ("human", "Which Node.js version?"),
+        ("ai", "Node.js 22."),
+        ("human", "How do I install it?"),
+    ]
+
+
+async def test_agent_keeps_the_streamed_text_when_the_answer_is_stopped() -> None:
+    searching = AIMessage(
+        content="Let me check the requirements.",
+        tool_calls=[{"name": "search_docs", "args": {"query": "requirements"}, "id": "call_1"}],
+    )
+    model = FakeToolCallingModel(responses=[searching, AIMessage(content="Use nvm.")])
+    search = HangingToolSearch()
+    copilot = agent(model, search)
+
+    events = await stop_during_tool_call(copilot, search)
+    thread = events[0]
+    assert isinstance(thread, AgentThread)
+    assert TextDelta("Let me check the requirements.") in events
+    await copilot.ask("How do I install it?", thread.thread_id)
+
+    assert contents(model.calls[1]) == [
+        ("human", "Which Node.js version?"),
+        ("ai", "Let me check the requirements."),
+        ("human", "How do I install it?"),
+    ]
+
+
+async def test_agent_forgets_a_stopped_turn_without_text() -> None:
+    model = FakeToolCallingModel(
+        responses=[
+            tool_call("search_docs", {"query": "requirements"}),
+            AIMessage(content="Use nvm."),
+        ]
+    )
+    search = HangingToolSearch()
+    copilot = agent(model, search)
+
+    events = await stop_during_tool_call(copilot, search)
+    thread = events[0]
+    assert isinstance(thread, AgentThread)
+    await copilot.ask("How do I install it?", thread.thread_id)
+
+    assert contents(model.calls[1]) == [("human", "How do I install it?")]

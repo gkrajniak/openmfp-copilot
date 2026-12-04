@@ -1,9 +1,11 @@
+import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
+import anyio
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -21,6 +23,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from openmfp_copilot.ask.models import TextDelta
 from openmfp_copilot.ask.service import (
     FALLBACK_BETA,
     MAX_TOKENS,
@@ -78,6 +81,19 @@ class ConversationNotFoundError(Exception):
 
 
 @dataclass(frozen=True)
+class AgentThread:
+    thread_id: UUID
+
+
+@dataclass(frozen=True)
+class AgentSources:
+    documents: list[Document]
+
+
+type AgentEvent = AgentThread | AgentSources | AgentToolCall | TextDelta
+
+
+@dataclass(frozen=True)
 class AgentAnswer:
     thread_id: UUID
     answer: str
@@ -111,6 +127,10 @@ def build_prompt(question: str, documents: Sequence[Document]) -> str:
     if not documents:
         return question
     return f"<documentation>\n{format_documents(documents)}\n</documentation>\n\n{question}"
+
+
+def question_message(question: str, documents: Sequence[Document]) -> HumanMessage:
+    return HumanMessage(build_prompt(question, documents), id=str(uuid4()))
 
 
 def build_tools(retriever: BaseRetriever, readmes: ReadmeReader) -> list[BaseTool]:
@@ -153,6 +173,24 @@ def build_tools(retriever: BaseRetriever, readmes: ReadmeReader) -> list[BaseToo
 
 def thread_config(thread_id: UUID) -> RunnableConfig:
     return {"configurable": {"thread_id": str(thread_id)}}
+
+
+def ensure_answer(message: AIMessage) -> None:
+    stop_reason = message.response_metadata.get("stop_reason")
+    if stop_reason in UNAVAILABLE_STOP_REASONS:
+        raise AnswerUnavailableError(stop_reason)
+
+
+def streamed_text(chunk: Any) -> str:
+    message, metadata = chunk
+    if metadata.get("langgraph_node") == "model" and isinstance(message, AIMessage):
+        return message.text
+    return ""
+
+
+def model_messages(chunk: Any) -> list[AIMessage]:
+    update = chunk.get("model") or {}
+    return [message for message in update.get("messages", []) if isinstance(message, AIMessage)]
 
 
 def is_summary(message: BaseMessage) -> bool:
@@ -200,13 +238,10 @@ class CopilotAgent:
         )
 
     async def ask(self, question: str, thread_id: UUID | None = None) -> AgentAnswer:
-        if thread_id is None:
-            thread_id = uuid4()
-        elif await self._checkpointer.aget_tuple(thread_config(thread_id)) is None:
-            raise ConversationNotFoundError(thread_id)
+        thread_id = await self._open_thread(thread_id)
         config = thread_config(thread_id)
         sources = await self._retrieve(question)
-        prompt = HumanMessage(build_prompt(question, sources), id=str(uuid4()))
+        prompt = question_message(question, sources)
         try:
             turn = await self._run(prompt, config)
         except Exception:
@@ -224,6 +259,50 @@ class CopilotAgent:
             ],
         )
 
+    async def stream(
+        self, question: str, thread_id: UUID | None = None
+    ) -> AsyncIterator[AgentEvent]:
+        thread_id = await self._open_thread(thread_id)
+        yield AgentThread(thread_id)
+        config = thread_config(thread_id)
+        sources = await self._retrieve(question)
+        yield AgentSources(sources)
+        prompt = question_message(question, sources)
+        streamed: list[str] = []
+        final: AIMessage | None = None
+        try:
+            async for mode, chunk in self._graph.astream(
+                {"messages": [prompt]}, config, stream_mode=["messages", "updates"]
+            ):
+                if mode == "messages":
+                    if text := streamed_text(chunk):
+                        streamed.append(text)
+                        yield TextDelta(text)
+                    continue
+                for final in model_messages(chunk):
+                    for call in final.tool_calls:
+                        yield AgentToolCall(name=call["name"], args=call["args"])
+            if final is None:
+                raise AnswerUnavailableError("no answer")
+            ensure_answer(final)
+        except ModelCallLimitExceededError as error:
+            await self._forget(prompt, config)
+            raise AnswerUnavailableError("too many tool calls") from error
+        except asyncio.CancelledError:
+            with anyio.CancelScope(shield=True):
+                await self._keep_partial_answer(prompt, config, "".join(streamed))
+            raise
+        except Exception:
+            await self._forget(prompt, config)
+            raise
+
+    async def _open_thread(self, thread_id: UUID | None) -> UUID:
+        if thread_id is None:
+            return uuid4()
+        if await self._checkpointer.aget_tuple(thread_config(thread_id)) is None:
+            raise ConversationNotFoundError(thread_id)
+        return thread_id
+
     async def _run(self, prompt: HumanMessage, config: RunnableConfig) -> list[BaseMessage]:
         try:
             result = await self._graph.ainvoke({"messages": [prompt]}, config)
@@ -234,10 +313,30 @@ class CopilotAgent:
         final = turn[-1] if turn else None
         if not isinstance(final, AIMessage):
             raise AnswerUnavailableError("no answer")
-        stop_reason = final.response_metadata.get("stop_reason")
-        if stop_reason in UNAVAILABLE_STOP_REASONS:
-            raise AnswerUnavailableError(stop_reason)
+        ensure_answer(final)
         return turn
+
+    async def _keep_partial_answer(
+        self, prompt: HumanMessage, config: RunnableConfig, text: str
+    ) -> None:
+        if not text.strip():
+            await self._forget(prompt, config)
+            return
+        state = await self._graph.aget_state(config)
+        turn = current_turn(state.values.get("messages", []), str(prompt.id))
+        await self._graph.aupdate_state(
+            config,
+            {
+                "messages": [
+                    *(
+                        RemoveMessage(id=str(message.id))
+                        for message in turn
+                        if message.id != prompt.id
+                    ),
+                    AIMessage(text),
+                ]
+            },
+        )
 
     async def _forget(self, prompt: HumanMessage, config: RunnableConfig) -> None:
         state = await self._graph.aget_state(config)

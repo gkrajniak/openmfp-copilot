@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -9,15 +10,19 @@ from fastapi.testclient import TestClient
 
 from openmfp_copilot.agent.graph import (
     AgentAnswer,
+    AgentEvent,
+    AgentSources,
+    AgentThread,
     AgentToolCall,
     ConversationNotFoundError,
     CopilotAgent,
 )
 from openmfp_copilot.agent.retriever import to_document
 from openmfp_copilot.api.dependencies import get_copilot_agent
+from openmfp_copilot.ask.models import TextDelta
 from openmfp_copilot.ask.service import AnswerUnavailableError
 from openmfp_copilot.libraries.models import Organization
-from tests.fakes import chunk_match
+from tests.fakes import chunk_match, parse_events
 
 BUILD = chunk_match(
     "portal-server-lib",
@@ -48,6 +53,18 @@ class FakeAgent:
         if self.error is not None:
             raise self.error
         return self.answer
+
+    async def stream(
+        self, question: str, thread_id: UUID | None = None
+    ) -> AsyncIterator[AgentEvent]:
+        self.questions.append((question, thread_id))
+        yield AgentThread(THREAD_ID)
+        if self.error is not None:
+            raise self.error
+        yield AgentSources([to_document(BUILD)])
+        yield AgentToolCall("search_docs", {"query": "build openmfp portal-server-lib"})
+        yield TextDelta("Run ")
+        yield TextDelta("`npm run build`.")
 
 
 @pytest.fixture
@@ -154,3 +171,80 @@ def test_agent_ask_rejects_a_thread_id_that_is_not_a_uuid(
 
 def test_app_creates_the_copilot_agent_at_startup(app: FastAPI, client: TestClient) -> None:
     assert isinstance(app.state.copilot_agent, CopilotAgent)
+
+
+def test_agent_ask_stream_sends_thread_sources_tool_calls_and_text(
+    client: TestClient, fake_agent: FakeAgent
+) -> None:
+    response = client.post(
+        "/agent/ask/stream", json={"question": "How do I build both server libraries?"}
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert fake_agent.questions == [("How do I build both server libraries?", None)]
+    assert parse_events(response.text) == [
+        ("thread", {"thread_id": str(THREAD_ID)}),
+        (
+            "sources",
+            [
+                {
+                    "organization": "platform-mesh",
+                    "repository": "portal-server-lib",
+                    "source_path": "README",
+                    "chunk_index": 2,
+                    "heading": "platform-mesh/portal-server-lib > Portal Server Library > Build",
+                    "distance": 0.519,
+                }
+            ],
+        ),
+        (
+            "tool_call",
+            {"name": "search_docs", "input": {"query": "build openmfp portal-server-lib"}},
+        ),
+        ("delta", {"text": "Run "}),
+        ("delta", {"text": "`npm run build`."}),
+        ("done", {}),
+    ]
+
+
+def test_agent_ask_stream_continues_the_conversation_of_the_given_thread(
+    client: TestClient, fake_agent: FakeAgent
+) -> None:
+    client.post(
+        "/agent/ask/stream", json={"question": "And the UI libraries?", "thread_id": str(THREAD_ID)}
+    )
+
+    assert fake_agent.questions == [("And the UI libraries?", THREAD_ID)]
+
+
+@pytest.mark.parametrize(
+    ("error", "detail"),
+    [
+        (ConversationNotFoundError(THREAD_ID), f"No conversation with thread_id {THREAD_ID}"),
+        (AnswerUnavailableError("refusal"), "Claude did not return an answer: refusal"),
+        (
+            anthropic.APIConnectionError(
+                request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+            ),
+            "The Claude API request failed",
+        ),
+    ],
+)
+def test_agent_ask_stream_ends_with_an_error_event(
+    client: TestClient, fake_agent: FakeAgent, error: Exception, detail: str
+) -> None:
+    fake_agent.error = error
+
+    response = client.post("/agent/ask/stream", json={"question": "How do I build it?"})
+
+    assert parse_events(response.text)[-1] == ("error", {"detail": detail})
+
+
+def test_agent_ask_stream_rejects_a_thread_id_that_is_not_a_uuid(
+    client: TestClient, fake_agent: FakeAgent
+) -> None:
+    response = client.post("/agent/ask/stream", json={"question": "Why?", "thread_id": "chat-1"})
+
+    assert response.status_code == 422
+    assert fake_agent.questions == []
