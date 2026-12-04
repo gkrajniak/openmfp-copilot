@@ -1,11 +1,14 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, nullcontext
+from typing import Any
 
 import httpx2
 from anthropic import AsyncAnthropic
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from openmfp_copilot.agent.checkpoints import postgres_checkpoints
 from openmfp_copilot.agent.graph import CopilotAgent, create_chat_model
 from openmfp_copilot.agent.retriever import DocumentChunkRetriever
 from openmfp_copilot.api import agent, ask, health, libraries
@@ -37,13 +40,16 @@ def mcp_resources(app: FastAPI, settings: Settings) -> ServerResources:
     )
 
 
-def create_copilot_agent(app: FastAPI, settings: Settings) -> CopilotAgent:
+def create_copilot_agent(
+    app: FastAPI, settings: Settings, checkpointer: BaseCheckpointSaver[Any]
+) -> CopilotAgent:
     search = DocumentSearch(app.state.embedder, app.state.session_factory)
     return CopilotAgent(
         model=create_chat_model(settings),
         retriever=DocumentChunkRetriever(search=search, k=settings.rag_top_k),
         readmes=ReadmeReader(app.state.github_client, KNOWN_LIBRARIES),
         libraries=KNOWN_LIBRARIES,
+        checkpointer=checkpointer,
     )
 
 
@@ -57,12 +63,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             create_anthropic_client(settings) as anthropic_client,
             httpx2.AsyncClient() as github_http,
             database_sessions(settings) as session_factory,
+            postgres_checkpoints(settings.database_url) as checkpointer,
         ):
             app.state.anthropic_client = anthropic_client
             app.state.github_client = GitHubClient(github_http)
             app.state.session_factory = session_factory
             app.state.embedder = create_embedder(settings)
-            app.state.copilot_agent = create_copilot_agent(app, settings)
+            app.state.copilot_agent = create_copilot_agent(app, settings, checkpointer)
             async with mcp_app.router.lifespan_context(mcp_app):
                 yield
 

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from uuid import UUID
 
 import anthropic
 import httpx2
@@ -6,7 +7,12 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from openmfp_copilot.agent.graph import AgentAnswer, AgentToolCall, CopilotAgent
+from openmfp_copilot.agent.graph import (
+    AgentAnswer,
+    AgentToolCall,
+    ConversationNotFoundError,
+    CopilotAgent,
+)
 from openmfp_copilot.agent.retriever import to_document
 from openmfp_copilot.api.dependencies import get_copilot_agent
 from openmfp_copilot.ask.service import AnswerUnavailableError
@@ -21,22 +27,24 @@ BUILD = chunk_match(
     chunk_index=2,
     distance=0.519,
 )
+THREAD_ID = UUID("0b6f3c52-56f7-4a8e-9d2b-3f1c7a9e4d10")
 
 
 @dataclass
 class FakeAgent:
     answer: AgentAnswer = field(
         default_factory=lambda: AgentAnswer(
+            thread_id=THREAD_ID,
             answer="Run `npm run build`.",
             sources=[to_document(BUILD)],
             tool_calls=[AgentToolCall("search_docs", {"query": "build openmfp portal-server-lib"})],
         )
     )
     error: Exception | None = None
-    questions: list[str] = field(default_factory=list)
+    questions: list[tuple[str, UUID | None]] = field(default_factory=list)
 
-    async def ask(self, question: str) -> AgentAnswer:
-        self.questions.append(question)
+    async def ask(self, question: str, thread_id: UUID | None = None) -> AgentAnswer:
+        self.questions.append((question, thread_id))
         if self.error is not None:
             raise self.error
         return self.answer
@@ -55,8 +63,9 @@ def test_agent_ask_returns_answer_sources_and_tool_calls(
     response = client.post("/agent/ask", json={"question": "How do I build both server libraries?"})
 
     assert response.status_code == 200
-    assert fake_agent.questions == ["How do I build both server libraries?"]
+    assert fake_agent.questions == [("How do I build both server libraries?", None)]
     assert response.json() == {
+        "thread_id": str(THREAD_ID),
         "answer": "Run `npm run build`.",
         "sources": [
             {
@@ -104,6 +113,40 @@ def test_agent_ask_rejects_an_empty_question_without_calling_the_agent(
     client: TestClient, fake_agent: FakeAgent
 ) -> None:
     response = client.post("/agent/ask", json={"question": ""})
+
+    assert response.status_code == 422
+    assert fake_agent.questions == []
+
+
+def test_agent_ask_continues_the_conversation_of_the_given_thread(
+    client: TestClient, fake_agent: FakeAgent
+) -> None:
+    response = client.post(
+        "/agent/ask", json={"question": "And the UI libraries?", "thread_id": str(THREAD_ID)}
+    )
+
+    assert response.status_code == 200
+    assert fake_agent.questions == [("And the UI libraries?", THREAD_ID)]
+    assert response.json()["thread_id"] == str(THREAD_ID)
+
+
+def test_agent_ask_returns_404_for_an_unknown_thread(
+    client: TestClient, fake_agent: FakeAgent
+) -> None:
+    fake_agent.error = ConversationNotFoundError(THREAD_ID)
+
+    response = client.post(
+        "/agent/ask", json={"question": "And the UI libraries?", "thread_id": str(THREAD_ID)}
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": f"No conversation with thread_id {THREAD_ID}"}
+
+
+def test_agent_ask_rejects_a_thread_id_that_is_not_a_uuid(
+    client: TestClient, fake_agent: FakeAgent
+) -> None:
+    response = client.post("/agent/ask", json={"question": "Why?", "thread_id": "chat-1"})
 
     assert response.status_code == 422
     assert fake_agent.questions == []

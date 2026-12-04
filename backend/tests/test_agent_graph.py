@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from typing import Any
+from uuid import UUID, uuid4
 
 import httpx2
 import pytest
@@ -7,9 +8,12 @@ from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
-from pydantic import Field
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import Field, PostgresDsn
 
-from openmfp_copilot.agent.graph import AgentToolCall, CopilotAgent
+from openmfp_copilot.agent.checkpoints import postgres_checkpoints
+from openmfp_copilot.agent.graph import AgentToolCall, ConversationNotFoundError, CopilotAgent
 from openmfp_copilot.agent.retriever import DocumentChunkRetriever
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS, AnswerUnavailableError
 from openmfp_copilot.documents.readme import ReadmeReader
@@ -46,6 +50,7 @@ def agent(
     model: FakeToolCallingModel,
     search: FakeSearch,
     readme: httpx2.Response | None = None,
+    checkpointer: BaseCheckpointSaver[Any] | None = None,
 ) -> CopilotAgent:
     served = readme or httpx2.Response(200, text="# Portal\n")
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: served))
@@ -54,6 +59,7 @@ def agent(
         retriever=DocumentChunkRetriever(search=search, k=8),
         readmes=ReadmeReader(GitHubClient(http), KNOWN_LIBRARIES),
         libraries=KNOWN_LIBRARIES,
+        checkpointer=checkpointer or InMemorySaver(),
     )
 
 
@@ -164,3 +170,137 @@ async def test_agent_raises_when_claude_refuses() -> None:
 
     with pytest.raises(AnswerUnavailableError, match="refusal"):
         await agent(model, FakeSearch()).ask("Something unsafe")
+
+
+def contents(messages: list[BaseMessage]) -> list[tuple[str, Any]]:
+    return [(message.type, message.content) for message in messages[1:]]
+
+
+async def test_agent_starts_a_new_conversation_without_a_thread_id() -> None:
+    model = FakeToolCallingModel(
+        responses=[AIMessage(content="Node.js 22."), AIMessage(content="Node.js 22.")]
+    )
+    copilot = agent(model, FakeSearch())
+
+    first = await copilot.ask("Which Node.js version?")
+    second = await copilot.ask("Which Node.js version?")
+
+    assert isinstance(first.thread_id, UUID)
+    assert first.thread_id != second.thread_id
+    assert contents(model.calls[1]) == [("human", "Which Node.js version?")]
+
+
+async def test_agent_sends_the_earlier_turns_of_the_thread_to_the_model() -> None:
+    model = FakeToolCallingModel(
+        responses=[
+            tool_call("search_docs", {"query": "portal-ui-lib requirements"}),
+            AIMessage(content="Node.js 22."),
+            AIMessage(content="Use nvm install 22."),
+        ]
+    )
+    copilot = agent(model, FakeSearch())
+
+    first = await copilot.ask("Which Node.js version?")
+    second = await copilot.ask("How do I install it?", first.thread_id)
+
+    assert second.thread_id == first.thread_id
+    assert second.answer == "Use nvm install 22."
+    assert second.tool_calls == []
+    assert [message.type for message in model.calls[2][1:]] == [
+        "human",
+        "ai",
+        "tool",
+        "ai",
+        "human",
+    ]
+    assert contents(model.calls[2])[-2:] == [
+        ("ai", "Node.js 22."),
+        ("human", "How do I install it?"),
+    ]
+
+
+async def test_agent_rejects_a_thread_id_it_did_not_create() -> None:
+    model = FakeToolCallingModel(responses=[AIMessage(content="Node.js 22.")])
+    unknown = uuid4()
+
+    with pytest.raises(ConversationNotFoundError, match=str(unknown)):
+        await agent(model, FakeSearch()).ask("Which Node.js version?", unknown)
+
+    assert model.calls == []
+
+
+async def test_agent_forgets_a_turn_without_an_answer() -> None:
+    refusal = AIMessage(content="", response_metadata={"stop_reason": "refusal"})
+    model = FakeToolCallingModel(
+        responses=[
+            AIMessage(content="Node.js 22."),
+            tool_call("search_docs", {"query": "something unsafe"}),
+            refusal,
+            AIMessage(content="Use nvm install 22."),
+        ]
+    )
+    copilot = agent(model, FakeSearch())
+    first = await copilot.ask("Which Node.js version?")
+
+    with pytest.raises(AnswerUnavailableError, match="refusal"):
+        await copilot.ask("Something unsafe", first.thread_id)
+    await copilot.ask("How do I install it?", first.thread_id)
+
+    assert contents(model.calls[3]) == [
+        ("human", "Which Node.js version?"),
+        ("ai", "Node.js 22."),
+        ("human", "How do I install it?"),
+    ]
+
+
+async def test_agent_forgets_a_turn_that_hit_the_tool_call_limit() -> None:
+    looping = [
+        tool_call("search_docs", {"query": "build"}, f"call_{n}")
+        for n in range(MAX_TOOL_ROUNDS + 1)
+    ]
+    model = FakeToolCallingModel(
+        responses=[
+            AIMessage(content="Node.js 22."),
+            *looping,
+            AIMessage(content="Run npm run build."),
+        ]
+    )
+    copilot = agent(model, FakeSearch())
+    first = await copilot.ask("Which Node.js version?")
+
+    with pytest.raises(AnswerUnavailableError, match="too many tool calls"):
+        await copilot.ask("How do I build it?", first.thread_id)
+    await copilot.ask("How do I build it?", first.thread_id)
+
+    assert contents(model.calls[-1]) == [
+        ("human", "Which Node.js version?"),
+        ("ai", "Node.js 22."),
+        ("human", "How do I build it?"),
+    ]
+
+
+async def test_agent_keeps_conversations_in_postgres_across_restarts(
+    test_database_url: str,
+) -> None:
+    model = FakeToolCallingModel(
+        responses=[AIMessage(content="Node.js 22."), AIMessage(content="Use nvm install 22.")]
+    )
+    database_url = PostgresDsn(test_database_url)
+
+    async with postgres_checkpoints(database_url) as checkpointer:
+        first = await agent(model, FakeSearch(), checkpointer=checkpointer).ask(
+            "Which Node.js version?"
+        )
+    async with postgres_checkpoints(database_url) as checkpointer:
+        try:
+            await agent(model, FakeSearch(), checkpointer=checkpointer).ask(
+                "How do I install it?", first.thread_id
+            )
+        finally:
+            await checkpointer.adelete_thread(str(first.thread_id))
+
+    assert contents(model.calls[1]) == [
+        ("human", "Which Node.js version?"),
+        ("ai", "Node.js 22."),
+        ("human", "How do I install it?"),
+    ]
