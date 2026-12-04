@@ -50,6 +50,7 @@ def create_copilot_agent(
         readmes=ReadmeReader(app.state.github_client, KNOWN_LIBRARIES),
         libraries=KNOWN_LIBRARIES,
         checkpointer=checkpointer,
+        summary_trigger_tokens=settings.conversation_token_budget,
     )
 
 

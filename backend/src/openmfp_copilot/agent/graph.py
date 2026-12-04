@@ -5,7 +5,11 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import ModelCallLimitMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    ModelCallLimitMiddleware,
+    SummarizationMiddleware,
+)
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.tools import ToolException, tool
 from langchain_anthropic import ChatAnthropic
@@ -38,6 +42,25 @@ from openmfp_copilot.libraries.models import Library, Organization
 
 MAX_MODEL_CALLS = MAX_TOOL_ROUNDS + 1
 UNAVAILABLE_STOP_REASONS = ("refusal", "max_tokens")
+SUMMARY_KEEP_TOKENS = 6_000
+SUMMARY_SOURCE = "summarization"
+SUMMARY_PROMPT = (
+    "You are summarizing the earlier part of a conversation between a developer and the "
+    "OpenMFP Copilot, an assistant for the OpenMFP and Platform Mesh libraries. The summary "
+    "replaces these messages, so keep everything the copilot needs to continue the "
+    "conversation. Write repository names, configuration keys, commands, versions, file paths "
+    "and resource names exactly as they appear. Leave out documentation excerpts and tool "
+    "results that the conversation did not use.\n\n"
+    "Write these sections, and write None under a section with nothing to report:\n\n"
+    "## Goal\nWhat the developer is trying to achieve.\n\n"
+    "## Facts given\nWhat the copilot has told the developer so far: repositories, "
+    "configuration, commands and versions.\n\n"
+    "## Actions taken\nChanges made on the developer's behalf, such as changed code or created "
+    "resources, and their results.\n\n"
+    "## Open questions\nQuestions not answered yet and what the developer wants to do next.\n\n"
+    "Respond only with the summary.\n\n"
+    "<messages>\n{messages}\n</messages>"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -132,10 +155,16 @@ def thread_config(thread_id: UUID) -> RunnableConfig:
     return {"configurable": {"thread_id": str(thread_id)}}
 
 
-def messages_from(messages: Sequence[BaseMessage], first_id: str) -> list[BaseMessage]:
-    for index, message in enumerate(messages):
-        if message.id == first_id:
+def is_summary(message: BaseMessage) -> bool:
+    return message.additional_kwargs.get("lc_source") == SUMMARY_SOURCE
+
+
+def current_turn(messages: Sequence[BaseMessage], prompt_id: str) -> list[BaseMessage]:
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].id == prompt_id:
             return list(messages[index:])
+        if is_summary(messages[index]):
+            return list(messages[index + 1 :])
     return []
 
 
@@ -147,14 +176,26 @@ class CopilotAgent:
         readmes: ReadmeReader,
         libraries: Sequence[Library],
         checkpointer: BaseCheckpointSaver[Any],
+        summary_trigger_tokens: int,
+        summary_keep_tokens: int = SUMMARY_KEEP_TOKENS,
     ) -> None:
         self._retriever = retriever
         self._checkpointer = checkpointer
+        middleware: list[AgentMiddleware[Any, Any, Any]] = [
+            SummarizationMiddleware(
+                model,
+                trigger=("tokens", summary_trigger_tokens),
+                keep=("tokens", summary_keep_tokens),
+                summary_prompt=SUMMARY_PROMPT,
+                trim_tokens_to_summarize=None,
+            ),
+            ModelCallLimitMiddleware(run_limit=MAX_MODEL_CALLS, exit_behavior="error"),
+        ]
         self._graph = create_agent(
             model,
             tools=build_tools(retriever, readmes),
             system_prompt=build_system_prompt(libraries),
-            middleware=[ModelCallLimitMiddleware(run_limit=MAX_MODEL_CALLS, exit_behavior="error")],
+            middleware=middleware,
             checkpointer=checkpointer,
         )
 
@@ -189,8 +230,8 @@ class CopilotAgent:
         except ModelCallLimitExceededError as error:
             raise AnswerUnavailableError("too many tool calls") from error
 
-        turn = messages_from(result["messages"], str(prompt.id))
-        final = turn[-1]
+        turn = current_turn(result["messages"], str(prompt.id))
+        final = turn[-1] if turn else None
         if not isinstance(final, AIMessage):
             raise AnswerUnavailableError("no answer")
         stop_reason = final.response_metadata.get("stop_reason")
@@ -200,7 +241,7 @@ class CopilotAgent:
 
     async def _forget(self, prompt: HumanMessage, config: RunnableConfig) -> None:
         state = await self._graph.aget_state(config)
-        turn = messages_from(state.values.get("messages", []), str(prompt.id))
+        turn = current_turn(state.values.get("messages", []), str(prompt.id))
         if turn:
             await self._graph.aupdate_state(
                 config, {"messages": [RemoveMessage(id=str(message.id)) for message in turn]}
