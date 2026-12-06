@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   type ConversationAction,
   conversationReducer,
-  historyOf,
   initialConversation,
   isStreaming,
+  threadOf,
 } from './conversation'
+
+const THREAD_ID = '6f1c2a4e-1d2b-4c3d-9e8f-0a1b2c3d4e5f'
 
 function replay(...actions: ConversationAction[]) {
   return actions.reduce(conversationReducer, initialConversation)
@@ -14,6 +16,7 @@ function replay(...actions: ConversationAction[]) {
 function answered(turnId: number, question: string, text: string): ConversationAction[] {
   return [
     { type: 'ask', turnId, question },
+    { type: 'answer', turnId, action: { type: 'thread', threadId: THREAD_ID } },
     { type: 'answer', turnId, action: { type: 'delta', text } },
     { type: 'answer', turnId, action: { type: 'done' } },
   ]
@@ -27,7 +30,14 @@ describe('conversationReducer', () => {
       {
         id: 1,
         question: 'What is portal-ui-lib?',
-        answer: { status: 'streaming', text: '', sources: [], toolCalls: [], error: null },
+        answer: {
+          status: 'streaming',
+          text: '',
+          sources: [],
+          toolCalls: [],
+          error: null,
+          threadId: null,
+        },
       },
     ])
     expect(isStreaming(state)).toBe(true)
@@ -58,31 +68,52 @@ describe('conversationReducer', () => {
   })
 })
 
-describe('historyOf', () => {
-  it('sends finished and stopped answers, oldest first, and skips failed and empty ones', () => {
+describe('threadOf', () => {
+  it('starts a new thread before the first question', () => {
+    expect(threadOf(initialConversation.turns)).toBeNull()
+  })
+
+  it('continues the thread of a finished answer', () => {
     const state = replay(
       ...answered(1, 'What is portal-ui-lib?', 'It builds portals.'),
       { type: 'ask', turnId: 2, question: 'And the server lib?' },
+      { type: 'answer', turnId: 2, action: { type: 'thread', threadId: THREAD_ID } },
       { type: 'answer', turnId: 2, action: { type: 'failed', detail: 'Failed to fetch' } },
-      { type: 'ask', turnId: 3, question: 'How do I build it?' },
-      { type: 'answer', turnId: 3, action: { type: 'delta', text: 'Run npm' } },
-      { type: 'answer', turnId: 3, action: { type: 'stopped' } },
-      { type: 'ask', turnId: 4, question: 'Which Node.js version?' },
-      { type: 'answer', turnId: 4, action: { type: 'stopped' } },
     )
 
-    expect(historyOf(state.turns)).toEqual([
-      { question: 'What is portal-ui-lib?', answer: 'It builds portals.' },
-      { question: 'How do I build it?', answer: 'Run npm' },
-    ])
+    expect(threadOf(state.turns)).toBe(THREAD_ID)
   })
 
-  it('does not send the answer that is still streaming', () => {
+  it('continues the thread of an answer stopped after some text', () => {
     const state = replay(
+      { type: 'ask', turnId: 1, question: 'How do I build it?' },
+      { type: 'answer', turnId: 1, action: { type: 'thread', threadId: THREAD_ID } },
+      { type: 'answer', turnId: 1, action: { type: 'delta', text: 'Run npm' } },
+      { type: 'answer', turnId: 1, action: { type: 'stopped' } },
+    )
+
+    expect(threadOf(state.turns)).toBe(THREAD_ID)
+  })
+
+  it('starts a new thread when the first answer failed, was stopped without text or is still streaming', () => {
+    const failed = replay(
       { type: 'ask', turnId: 1, question: 'What is portal-ui-lib?' },
+      { type: 'answer', turnId: 1, action: { type: 'thread', threadId: THREAD_ID } },
+      { type: 'answer', turnId: 1, action: { type: 'error', detail: 'too many tool calls' } },
+    )
+    const stoppedEarly = replay(
+      { type: 'ask', turnId: 1, question: 'What is portal-ui-lib?' },
+      { type: 'answer', turnId: 1, action: { type: 'thread', threadId: THREAD_ID } },
+      { type: 'answer', turnId: 1, action: { type: 'stopped' } },
+    )
+    const streaming = replay(
+      { type: 'ask', turnId: 1, question: 'What is portal-ui-lib?' },
+      { type: 'answer', turnId: 1, action: { type: 'thread', threadId: THREAD_ID } },
       { type: 'answer', turnId: 1, action: { type: 'delta', text: 'It' } },
     )
 
-    expect(historyOf(state.turns)).toEqual([])
+    expect(threadOf(failed.turns)).toBeNull()
+    expect(threadOf(stoppedEarly.turns)).toBeNull()
+    expect(threadOf(streaming.turns)).toBeNull()
   })
 })

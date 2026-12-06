@@ -3,9 +3,9 @@ import { askStream } from './api/ask'
 import { EXAMPLE_QUESTIONS } from './answer'
 import {
   conversationReducer,
-  historyOf,
   initialConversation,
   isStreaming,
+  threadOf,
 } from './conversation'
 import { ConversationTurn } from './ConversationTurn'
 
@@ -55,14 +55,14 @@ function App() {
     if (!text || streaming) {
       return
     }
-    const history = historyOf(conversation.turns)
+    const threadId = threadOf(conversation.turns)
     const turnId = ++lastTurnId.current
     const controller = new AbortController()
     pending.current = { turnId, controller }
     dispatch({ type: 'ask', turnId, question: text })
     setQuestion('')
     try {
-      for await (const askEvent of askStream(text, history, controller.signal)) {
+      for await (const askEvent of askStream(text, threadId, controller.signal)) {
         dispatch({ type: 'answer', turnId, action: askEvent })
       }
       dispatch({ type: 'answer', turnId, action: { type: 'ended' } })

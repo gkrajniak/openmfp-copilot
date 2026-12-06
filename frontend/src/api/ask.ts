@@ -9,12 +9,8 @@ export interface Source {
   distance: number
 }
 
-export interface Exchange {
-  question: string
-  answer: string
-}
-
 export type AskEvent =
+  | { type: 'thread'; threadId: string }
   | { type: 'sources'; sources: Source[] }
   | { type: 'tool_call'; name: string; input: Record<string, unknown> }
   | { type: 'delta'; text: string }
@@ -35,6 +31,8 @@ export class AskRequestError extends Error {
 export function toAskEvent(message: SseMessage): AskEvent | undefined {
   const data: unknown = JSON.parse(message.data)
   switch (message.event) {
+    case 'thread':
+      return { type: 'thread', threadId: (data as { thread_id: string }).thread_id }
     case 'sources':
       return { type: 'sources', sources: data as Source[] }
     case 'tool_call': {
@@ -54,13 +52,13 @@ export function toAskEvent(message: SseMessage): AskEvent | undefined {
 
 export async function* askStream(
   question: string,
-  history: Exchange[],
+  threadId: string | null,
   signal?: AbortSignal,
 ): AsyncGenerator<AskEvent> {
-  const response = await fetch(`${API_BASE_URL}/ask/stream`, {
+  const response = await fetch(`${API_BASE_URL}/agent/ask/stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ question, history }),
+    body: JSON.stringify({ question, thread_id: threadId }),
     signal,
   })
   if (!response.ok || !response.body) {
