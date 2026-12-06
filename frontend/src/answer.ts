@@ -11,6 +11,7 @@ export interface AnswerState {
   sources: Source[]
   toolCalls: ToolCallStatus[]
   error: string | null
+  threadId: string | null
 }
 
 export type AnswerAction =
@@ -28,12 +29,15 @@ export const initialAnswer: AnswerState = {
   sources: [],
   toolCalls: [],
   error: null,
+  threadId: null,
 }
 
 export function answerReducer(state: AnswerState, action: AnswerAction): AnswerState {
   switch (action.type) {
     case 'start':
       return { ...initialAnswer, status: 'streaming' }
+    case 'thread':
+      return { ...state, threadId: action.threadId }
     case 'sources':
       return { ...state, sources: action.sources }
     case 'tool_call':

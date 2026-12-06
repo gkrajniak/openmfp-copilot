@@ -28,6 +28,7 @@ describe('answerReducer', () => {
     expect(
       replay(
         { type: 'start' },
+        { type: 'thread', threadId: 'thread-1' },
         { type: 'sources', sources: [SOURCE] },
         { type: 'tool_call', name: 'search_docs', input: { query: 'build' } },
         { type: 'delta', text: 'Run ' },
@@ -40,6 +41,7 @@ describe('answerReducer', () => {
       sources: [SOURCE],
       toolCalls: [{ name: 'search_docs', input: { query: 'build' } }],
       error: null,
+      threadId: 'thread-1',
     })
   })
 

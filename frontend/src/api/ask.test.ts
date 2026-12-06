@@ -12,6 +12,9 @@ describe('toAskEvent', () => {
       distance: 0.305,
     }
 
+    expect(
+      toAskEvent({ event: 'thread', data: '{"thread_id": "6f1c2a4e-1d2b-4c3d-9e8f-0a1b2c3d4e5f"}' }),
+    ).toEqual({ type: 'thread', threadId: '6f1c2a4e-1d2b-4c3d-9e8f-0a1b2c3d4e5f' })
     expect(toAskEvent({ event: 'sources', data: JSON.stringify([source]) })).toEqual({
       type: 'sources',
       sources: [source],
@@ -43,22 +46,44 @@ describe('askStream', () => {
     vi.unstubAllGlobals()
   })
 
-  it('posts the question with the earlier exchanges and yields the events', async () => {
+  it('posts the question with the thread to continue and yields the events', async () => {
     const fetchMock = vi.fn(
       async (_url: string, _init: RequestInit) =>
         new Response('event: delta\ndata: {"text": "Set the theme."}\n\nevent: done\ndata: {}\n\n'),
     )
     vi.stubGlobal('fetch', fetchMock)
-    const history = [{ question: 'What is portal-ui-lib?', answer: 'It builds portals.' }]
+    const threadId = '6f1c2a4e-1d2b-4c3d-9e8f-0a1b2c3d4e5f'
 
     const events = []
-    for await (const event of askStream('How do I configure it?', history)) {
+    for await (const event of askStream('How do I configure it?', threadId)) {
       events.push(event)
     }
 
     expect(events).toEqual([{ type: 'delta', text: 'Set the theme.' }, { type: 'done' }])
     const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe('http://localhost:8000/ask/stream')
-    expect(JSON.parse(init.body as string)).toEqual({ question: 'How do I configure it?', history })
+    expect(url).toBe('http://localhost:8000/agent/ask/stream')
+    expect(JSON.parse(init.body as string)).toEqual({
+      question: 'How do I configure it?',
+      thread_id: threadId,
+    })
+  })
+
+  it('starts a new thread when there is none to continue', async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init: RequestInit) => new Response('event: done\ndata: {}\n\n'),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const events = []
+    for await (const event of askStream('What is portal-ui-lib?', null)) {
+      events.push(event)
+    }
+
+    expect(events).toEqual([{ type: 'done' }])
+    const [, init] = fetchMock.mock.calls[0]
+    expect(JSON.parse(init.body as string)).toEqual({
+      question: 'What is portal-ui-lib?',
+      thread_id: null,
+    })
   })
 })

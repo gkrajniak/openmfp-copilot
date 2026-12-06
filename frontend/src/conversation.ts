@@ -1,4 +1,3 @@
-import type { Exchange } from './api/ask'
 import { type AnswerAction, type AnswerState, answerReducer, initialAnswer } from './answer'
 
 export interface Turn {
@@ -51,12 +50,12 @@ export function isStreaming(state: ConversationState): boolean {
   return state.turns.some((turn) => turn.answer.status === 'streaming')
 }
 
-export function historyOf(turns: Turn[]): Exchange[] {
-  return turns
-    .filter(
-      (turn) =>
-        (turn.answer.status === 'done' || turn.answer.status === 'stopped') &&
-        turn.answer.text.trim() !== '',
-    )
-    .map((turn) => ({ question: turn.question, answer: turn.answer.text }))
+export function threadOf(turns: Turn[]): string | null {
+  const kept = turns.find(
+    (turn) =>
+      turn.answer.threadId !== null &&
+      (turn.answer.status === 'done' ||
+        (turn.answer.status === 'stopped' && turn.answer.text.trim() !== '')),
+  )
+  return kept?.answer.threadId ?? null
 }
