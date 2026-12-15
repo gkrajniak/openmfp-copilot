@@ -30,9 +30,9 @@ backend/                     Python 3.14 package (FastAPI), managed with uv
     agent/                   /agent/ask: LangChain retriever + LangGraph agent
     documents/               chunking, embeddings, search, ingestion
     mcp_server/              MCP server (stdio and Streamable HTTP)
-    evals/                   retrieval eval
+    evals/                   retrieval eval, answer eval with an LLM judge
   migrations/                Alembic migrations
-  evals/                     labeled eval questions
+  evals/                     labeled eval questions with key facts
 frontend/                    React + TypeScript app (Vite, Tailwind CSS), managed with pnpm
 compose.yaml                 local PostgreSQL with pgvector
 .github/workflows/           CI for backend and frontend
@@ -184,6 +184,21 @@ uv run python -m openmfp_copilot.evals.retrieval
 ```
 
 It exits with 1 when a label no longer matches any stored chunk, for example after a README heading was renamed.
+
+### Answer eval
+
+The retrieval eval checks that the right chunks are found; the answer eval checks the answers. Each question in `retrieval_questions.toml` also lists the key facts a correct answer must contain (`facts`), written from its labeled chunks, and a `kind`: `docs` (the README answers it), `partial` (the README only points elsewhere, so a correct answer says so instead of guessing a version or license) or `paraphrase` (the same need in a user's words).
+
+The eval answers every question with the LangGraph agent, in a new in-memory thread, and a second model, `claude-sonnet-5-5`, grades the answer with a structured output. It reads the question, the key facts, the labeled chunks plus everything the agent retrieved or read with tools, and the answer, and returns a verdict per fact (present, missing or contradicted, with a reason) and a list of invented details: configuration keys, commands, flags, versions or paths stated as facts that are not in the documentation. Three scores per question: `facts_covered` (share of facts present, the headline), `no_invented` and `no_contradiction` (1 or 0).
+
+```bash
+cd backend
+uv run python -m openmfp_copilot.evals.answers                  # all questions
+uv run python -m openmfp_copilot.evals.answers --cases q01,q04  # a subset
+uv run python -m openmfp_copilot.evals.answers --variant v1     # after a change, next to baseline
+```
+
+It prints a line per question and the means with a 95% confidence interval, and writes each run to `.claude/hillclimb/agent-answers/<variant>/`: `results.jsonl` (scores, judge reasons, token usage, latency), `traces/` (the full conversation per question) and `errors.jsonl` (attempts that failed, such as API errors or timeouts; they are retried on the next run, and finished questions are skipped). The first run (`claude-haiku-5-5`, 26 questions, 1 repetition) scored `facts_covered` 0.97 ± 0.05, with no invented details and no contradictions, in 43 s for about $0.23, 93% of it for the judge.
 
 ## MCP server
 
