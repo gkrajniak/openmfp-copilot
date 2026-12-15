@@ -236,7 +236,7 @@ def test_ask_puts_retrieved_chunks_before_the_question(
 
     client.post("/ask", json={"question": "Which Node.js version?"})
 
-    assert fake_search.calls == [("Which Node.js version?", 8)]
+    assert fake_search.calls == [("Which Node.js version?", 14)]
     [call] = fake_messages.calls
     assert call["messages"] == [
         {
@@ -306,7 +306,7 @@ def test_ask_searches_with_the_follow_up_rewritten_from_the_history(
             ),
         }
     ]
-    assert fake_search.calls == [(STANDALONE_QUESTION, 8)]
+    assert fake_search.calls == [(STANDALONE_QUESTION, 14)]
     assert fake_messages.calls[0]["messages"][-1]["content"] == "How do I configure it?"
 
 
@@ -317,7 +317,7 @@ def test_ask_neither_rewrites_nor_counts_tokens_without_history(
 
     assert fake_messages.rewrite_calls == []
     assert fake_messages.count_calls == []
-    assert fake_search.calls == [("What is portal-ui-lib for?", 8)]
+    assert fake_search.calls == [("What is portal-ui-lib for?", 14)]
 
 
 @pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])
@@ -331,7 +331,7 @@ def test_ask_searches_with_the_question_as_asked_when_the_rewrite_fails(
     )
 
     assert response.status_code == 200
-    assert fake_search.calls == [("How do I configure it?", 8)]
+    assert fake_search.calls == [("How do I configure it?", 14)]
 
 
 def test_ask_counts_the_question_with_system_prompt_and_tools(
@@ -378,7 +378,7 @@ def test_ask_drops_the_whole_history_when_the_question_alone_exceeds_the_budget(
     [call] = fake_messages.calls
     assert call["messages"] == [{"role": "user", "content": "e" * 10}]
     assert fake_messages.rewrite_calls == []
-    assert fake_search.calls == [("e" * 10, 8)]
+    assert fake_search.calls == [("e" * 10, 14)]
 
 
 def test_ask_rejects_an_exchange_without_answer(

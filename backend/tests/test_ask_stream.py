@@ -279,7 +279,7 @@ def test_ask_stream_continues_the_conversation_with_sources_for_the_rewritten_fo
         "/ask/stream", json={"question": "How do I configure it?", "history": history}
     )
 
-    assert fake_search.calls == [(STANDALONE_QUESTION, 8)]
+    assert fake_search.calls == [(STANDALONE_QUESTION, 14)]
     assert parse_events(response.text)[0][0] == "sources"
     [call] = fake_messages.calls
     assert call["messages"][:2] == [
