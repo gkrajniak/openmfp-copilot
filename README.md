@@ -81,7 +81,7 @@ The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or t
 | `OPENMFP_COPILOT_ANTHROPIC_EFFORT` | `low` | Effort: `low`, `medium`, `high`, `xhigh` or `max` |
 | `OPENMFP_COPILOT_VOYAGE_API_KEY` | none | Voyage AI API key; falls back to `VOYAGE_API_KEY` |
 | `OPENMFP_COPILOT_VOYAGE_MODEL` | `voyage-4` | Embedding model (1024 dimensions) |
-| `OPENMFP_COPILOT_RAG_TOP_K` | `8` | Chunks retrieved per question and per `search_docs` call |
+| `OPENMFP_COPILOT_RAG_TOP_K` | `14` | Chunks retrieved per question and per `search_docs` call |
 | `OPENMFP_COPILOT_CONVERSATION_TOKEN_BUDGET` | `20000` | Input tokens for system prompt, tools, history and question in `/ask`, above which the oldest exchanges are dropped; in `/agent/ask`, the size of a thread above which its older messages are summarized |
 | `OPENMFP_COPILOT_DATABASE_URL` | `postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot` | PostgreSQL connection |
 | `OPENMFP_COPILOT_CORS_ORIGINS` | `["http://localhost:5173"]` | Browser origins allowed to call the API |
@@ -90,7 +90,7 @@ The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or t
 
 The frontend calls the backend at `http://localhost:8000`; set `VITE_API_BASE_URL` to change it.
 
-The default `RAG_TOP_K` of 8 comes from the retrieval eval: with 8 chunks every labeled question got all the chunks that answer it.
+The default `RAG_TOP_K` of 14 comes from the retrieval eval: with 14 chunks every labeled question gets all the chunks that answer it. Since the `platform-mesh/ui` READMEs were added, 8 chunks leave out one of them. In the answer eval (one run each), 14 chunks raised `facts_covered` from 0.95 ± 0.06 to 0.99 ± 0.03, for about a third more input tokens.
 
 ## API
 

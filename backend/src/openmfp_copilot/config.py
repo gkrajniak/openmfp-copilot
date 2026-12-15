@@ -26,7 +26,7 @@ class Settings(BaseSettings):
 
     voyage_api_key: SecretStr | None = None
     voyage_model: str = "voyage-4"
-    rag_top_k: PositiveInt = 8
+    rag_top_k: PositiveInt = 14
     conversation_token_budget: PositiveInt = 20_000
 
     database_url: PostgresDsn = PostgresDsn(
