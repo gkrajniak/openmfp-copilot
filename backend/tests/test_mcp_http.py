@@ -76,7 +76,7 @@ def test_mcp_tools_use_the_clients_created_at_app_startup(
     assert result["isError"] is False
     assert result["content"][0]["text"] == "# Platform Mesh Portal\n"
     [request] = github_requests
-    assert request.url.path == "/repos/platform-mesh/portal/readme"
+    assert request.url.path == "/repos/platform-mesh/ui/readme/apps/portal"
 
 
 @pytest.mark.parametrize(

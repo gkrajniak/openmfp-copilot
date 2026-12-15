@@ -17,9 +17,11 @@ class FakeGitHub:
         self.requests.append(request)
         return self.response
 
-    async def get_readme(self, owner: str = "openmfp", repo: str = "portal-ui-lib") -> str:
+    async def get_readme(
+        self, owner: str = "openmfp", repo: str = "portal-ui-lib", directory: str = ""
+    ) -> str:
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(self)) as http:
-            return await GitHubClient(http).get_readme(owner, repo)
+            return await GitHubClient(http).get_readme(owner, repo, directory)
 
 
 async def test_get_readme_returns_raw_markdown() -> None:
@@ -39,6 +41,28 @@ async def test_get_readme_requests_raw_readme_from_github_api() -> None:
     assert request.headers["Accept"] == "application/vnd.github.raw+json"
     assert request.headers["X-GitHub-Api-Version"] == "2022-11-28"
     assert request.headers["User-Agent"] == "openmfp-copilot"
+
+
+async def test_get_readme_requests_readme_of_a_directory() -> None:
+    github = FakeGitHub(httpx2.Response(200, text="# Portal UI Library\n"))
+
+    await github.get_readme(owner="platform-mesh", repo="ui", directory="libs/portal-ui-lib")
+
+    [request] = github.requests
+    assert str(request.url) == (
+        "https://api.github.com/repos/platform-mesh/ui/readme/libs/portal-ui-lib"
+    )
+
+
+async def test_get_readme_names_the_directory_when_its_readme_is_missing() -> None:
+    github = FakeGitHub(httpx2.Response(404))
+
+    with pytest.raises(ReadmeNotFoundError) as error:
+        await github.get_readme(owner="platform-mesh", repo="ui", directory="apps/missing")
+
+    assert str(error.value) == (
+        "Repository 'platform-mesh/ui' in 'apps/missing' has no README or does not exist"
+    )
 
 
 async def test_get_readme_raises_not_found_for_missing_readme() -> None:

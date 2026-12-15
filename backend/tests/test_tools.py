@@ -54,9 +54,13 @@ def test_get_readme_definition_is_strict_and_limited_to_known_repositories() -> 
             "type": "string",
             "enum": [
                 "create-micro-frontend",
+                "generic-resource-ui",
+                "iam-ui",
+                "marketplace-ui",
                 "portal",
                 "portal-server-lib",
                 "portal-ui-lib",
+                "ui",
                 "webcomponents",
             ],
             "description": "Repository name, e.g. portal-ui-lib.",
@@ -76,6 +80,15 @@ async def test_get_readme_returns_readme_as_tool_result() -> None:
     }
     [request] = github.requests
     assert request.url.path == "/repos/openmfp/portal-ui-lib/readme"
+
+
+async def test_get_readme_reads_a_monorepo_library_from_its_directory() -> None:
+    github = FakeGitHub()
+
+    await github.executor().run(get_readme_call("platform-mesh", "portal-ui-lib"))
+
+    [request] = github.requests
+    assert request.url.path == "/repos/platform-mesh/ui/readme/libs/portal-ui-lib"
 
 
 async def test_get_readme_rejects_repository_outside_scope_without_calling_github() -> None:

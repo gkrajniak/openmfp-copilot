@@ -104,12 +104,12 @@ expected = [
 ]
 kind = "docs"
 facts = [
-  "`npm run test:lib` or `npm run test:wc` run the unit tests (Vitest, with coverage).",
-  "`npm run test` runs both projects and then the Playwright integration tests.",
+  "`pnpm --filter @platform-mesh/portal-ui-lib test:lib` or `pnpm --filter @platform-mesh/portal-ui-lib test:wc` run the unit tests (Vitest, with coverage).",
+  "`pnpm --filter @platform-mesh/portal-ui-lib test` runs both projects and then the Playwright integration tests.",
 ]
 
 [[questions]]
-question = "What is the generic UI feature in Platform Mesh?"
+question = "What is the generic UI feature of the Platform Mesh portal-ui-lib?"
 expected = [
   "platform-mesh/portal-ui-lib > Portal UI Library > Generic UI Feature",
   "platform-mesh/portal-ui-lib > Portal UI Library > Generic UI Feature > Angular Configuration",
@@ -261,7 +261,7 @@ expected = [
 ]
 kind = "partial"
 facts = [
-  "Neither README states a Node version; both say to check each repository's `package.json`.",
+  "Neither README states a Node version: OpenMFP says to check its `package.json` for the required Node version; Platform Mesh says the library is built in the `platform-mesh/ui` pnpm workspace and needs Node.js and pnpm, with the pnpm version in the root `package.json`.",
   "So the answer can't be confirmed from the docs; the developer should compare the two `package.json` files.",
 ]
 
@@ -273,7 +273,7 @@ expected = [
 ]
 kind = "docs"
 facts = [
-  "Platform Mesh portal-server-lib: `npm run build`.",
+  "Platform Mesh portal-server-lib: `pnpm --filter @platform-mesh/portal-server-lib build`.",
   "OpenMFP portal-server-lib: its README has no build section; the answer says so (or that the same npm build command is likely), and does not present an invented command as documented.",
 ]
 
@@ -296,8 +296,8 @@ expected = [
 ]
 kind = "docs"
 facts = [
-  "Yes: `docker build .` in the repository.",
-  "The `@openmfp` and `@platform-mesh` packages are on npmjs and need no authentication.",
+  "Yes: from the root of `platform-mesh/ui`, `docker build --file apps/portal/Dockerfile .`.",
+  "The build context is the repository root, because the image builds the portal from the workspace.",
 ]
 
 [[questions]]

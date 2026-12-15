@@ -17,6 +17,10 @@ def test_list_libraries_returns_known_openmfp_and_platform_mesh_libraries(
         "platform-mesh/portal-ui-lib",
         "platform-mesh/portal-server-lib",
         "platform-mesh/portal",
+        "platform-mesh/generic-resource-ui",
+        "platform-mesh/iam-ui",
+        "platform-mesh/marketplace-ui",
+        "platform-mesh/ui",
     }
 
 
@@ -28,6 +32,10 @@ def test_list_libraries_filters_by_organization(client: TestClient) -> None:
         "portal-ui-lib",
         "portal-server-lib",
         "portal",
+        "generic-resource-ui",
+        "iam-ui",
+        "marketplace-ui",
+        "ui",
     }
 
 
@@ -70,11 +78,32 @@ def test_get_library_distinguishes_same_name_across_organizations(client: TestCl
         "name": "portal-ui-lib",
         "kind": "ui",
         "repository_url": "https://github.com/openmfp/portal-ui-lib",
+        "github_repository": "portal-ui-lib",
+        "directory": "",
     }
     assert platform_mesh.status_code == 200
-    assert platform_mesh.json()["repository_url"] == (
-        "https://github.com/platform-mesh/portal-ui-lib"
-    )
+    assert platform_mesh.json() == {
+        "organization": "platform-mesh",
+        "name": "portal-ui-lib",
+        "kind": "ui",
+        "repository_url": "https://github.com/platform-mesh/ui/tree/HEAD/libs/portal-ui-lib",
+        "github_repository": "ui",
+        "directory": "libs/portal-ui-lib",
+    }
+
+
+def test_list_libraries_filters_by_new_monorepo_kinds(client: TestClient) -> None:
+    micro_frontends = client.get("/libraries", params={"kind": "micro-frontend"})
+    workspaces = client.get("/libraries", params={"kind": "workspace"})
+
+    assert {library["name"] for library in micro_frontends.json()} == {
+        "generic-resource-ui",
+        "iam-ui",
+        "marketplace-ui",
+    }
+    assert [library["repository_url"] for library in workspaces.json()] == [
+        "https://github.com/platform-mesh/ui"
+    ]
 
 
 def test_get_library_returns_404_for_unknown_name(client: TestClient) -> None:
@@ -95,13 +124,15 @@ def test_get_library_returns_404_for_library_missing_in_that_organization(
 def test_create_library_adds_it_to_the_list(client: TestClient) -> None:
     payload = {
         "organization": "platform-mesh",
-        "name": "marketplace-ui",
-        "kind": "ui",
-        "repository_url": "https://github.com/platform-mesh/marketplace-ui",
+        "name": "account-ui",
+        "kind": "micro-frontend",
+        "repository_url": "https://github.com/platform-mesh/ui/tree/HEAD/apps/account-ui",
+        "github_repository": "ui",
+        "directory": "apps/account-ui",
     }
 
     created = client.post("/libraries", json=payload)
-    fetched = client.get("/libraries/platform-mesh/marketplace-ui")
+    fetched = client.get("/libraries/platform-mesh/account-ui")
 
     assert created.status_code == 201
     assert fetched.json() == payload
@@ -113,6 +144,7 @@ def test_create_library_rejects_duplicate_in_same_organization(client: TestClien
         "name": "portal-ui-lib",
         "kind": "ui",
         "repository_url": "https://github.com/platform-mesh/portal-ui-lib",
+        "github_repository": "portal-ui-lib",
     }
 
     response = client.post("/libraries", json=payload)
@@ -127,6 +159,7 @@ def test_create_library_allows_same_name_in_other_organization(client: TestClien
         "name": "webcomponents",
         "kind": "ui",
         "repository_url": "https://github.com/platform-mesh/webcomponents",
+        "github_repository": "webcomponents",
     }
 
     response = client.post("/libraries", json=payload)
@@ -140,10 +173,18 @@ def test_create_library_validates_payload(client: TestClient) -> None:
         "name": "Not A Slug",
         "kind": "ui",
         "repository_url": "not-a-url",
+        "github_repository": "Not A Slug",
+        "directory": "apps/../portal",
     }
 
     response = client.post("/libraries", json=payload)
 
     assert response.status_code == 422
     invalid_fields = {error["loc"][-1] for error in response.json()["detail"]}
-    assert invalid_fields == {"organization", "name", "repository_url"}
+    assert invalid_fields == {
+        "organization",
+        "name",
+        "repository_url",
+        "github_repository",
+        "directory",
+    }

@@ -12,15 +12,21 @@ from openmfp_copilot.documents.ingestion import Ingestion, IngestionResult
 from openmfp_copilot.documents.models import EMBEDDING_DIMENSIONS, DocumentChunk, DocumentSource
 from openmfp_copilot.github.client import GitHubClient, ReadmeNotFoundError
 from openmfp_copilot.ingest import parse_args
+from openmfp_copilot.libraries.models import Library
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
 
 pytestmark = pytest.mark.anyio
 
-PORTAL_UI_LIB = next(
-    library
-    for library in KNOWN_LIBRARIES
-    if (library.organization, library.name) == ("openmfp", "portal-ui-lib")
-)
+
+def known_library(organization: str, name: str) -> Library:
+    return next(
+        library
+        for library in KNOWN_LIBRARIES
+        if (library.organization, library.name) == (organization, name)
+    )
+
+
+PORTAL_UI_LIB = known_library("openmfp", "portal-ui-lib")
 README = "# Portal UI Library\nAngular library.\n## Install\nnpm install @openmfp/portal-ui-lib\n"
 README_SHA256 = "364c23a410c63037eca2c828c037f70309ebd07949f6171ad1d3ae35ed1b0872"
 
@@ -44,19 +50,26 @@ class FakeVoyage:
 class Setup:
     session_factory: SessionFactory
     voyage: FakeVoyage = field(default_factory=FakeVoyage)
+    requests: list[httpx2.Request] = field(default_factory=list)
 
     async def ingest(
         self,
         response: httpx2.Response | None = None,
         *,
+        library: Library = PORTAL_UI_LIB,
         model: str = "voyage-4",
         force: bool = False,
     ) -> IngestionResult:
         served = response or httpx2.Response(200, text=README)
-        http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: served))
+
+        def serve(request: httpx2.Request) -> httpx2.Response:
+            self.requests.append(request)
+            return served
+
+        http = httpx2.AsyncClient(transport=httpx2.MockTransport(serve))
         embedder = Embedder(cast(AsyncClient, self.voyage), model)
         ingestion = Ingestion(GitHubClient(http), embedder, self.session_factory)
-        return await ingestion.ingest_readme(PORTAL_UI_LIB, force=force)
+        return await ingestion.ingest_readme(library, force=force)
 
     async def chunk_ids(self) -> list[int]:
         async with self.session_factory() as session:
@@ -94,6 +107,21 @@ async def test_ingest_readme_stores_one_embedded_chunk_per_section(setup: Setup)
         ("portal-ui-lib", "README", 0, expected[0]),
         ("portal-ui-lib", "README", 1, expected[1]),
     ]
+
+
+async def test_ingest_readme_stores_a_monorepo_library_under_its_own_name(setup: Setup) -> None:
+    await setup.ingest(library=known_library("platform-mesh", "portal-ui-lib"))
+
+    [request] = setup.requests
+    assert request.url.path == "/repos/platform-mesh/ui/readme/libs/portal-ui-lib"
+    assert setup.voyage.texts[0].startswith("platform-mesh/portal-ui-lib > Portal UI Library\n")
+    async with setup.session_factory() as session:
+        source = (await session.scalars(select(DocumentSource))).one()
+    assert (source.organization, source.repository, source.source_path) == (
+        "platform-mesh",
+        "portal-ui-lib",
+        "README",
+    )
 
 
 async def test_ingest_readme_records_sha256_of_the_readme_and_the_model(setup: Setup) -> None:

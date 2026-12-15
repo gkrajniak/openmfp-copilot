@@ -52,12 +52,14 @@ async def test_list_libraries_returns_every_covered_repository() -> None:
     assert result.is_error is False
     assert result.structured_content is not None
     libraries = result.structured_content["result"]
-    assert len(libraries) == 8
+    assert len(libraries) == 12
     assert libraries[5] == {
         "organization": "platform-mesh",
         "name": "portal-ui-lib",
         "kind": "ui",
-        "repository_url": "https://github.com/platform-mesh/portal-ui-lib",
+        "repository_url": "https://github.com/platform-mesh/ui/tree/HEAD/libs/portal-ui-lib",
+        "github_repository": "ui",
+        "directory": "libs/portal-ui-lib",
     }
 
 

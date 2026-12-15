@@ -70,7 +70,8 @@ def create_server(resources: ResourcesFactory) -> MCPServer[ServerResources]:
     @server.tool(
         description=(
             "List the OpenMFP and Platform Mesh repositories this server covers, "
-            "with organization, name, kind (ui, server, cli or app) and GitHub URL."
+            "with organization, name, kind (ui, server, cli, app, micro-frontend or workspace), "
+            "GitHub URL, and the GitHub repository and directory that hold its README."
         )
     )
     def list_libraries() -> list[Library]:
