@@ -31,7 +31,9 @@ class Ingestion:
         self._session_factory = session_factory
 
     async def ingest_readme(self, library: Library, *, force: bool = False) -> IngestionResult:
-        markdown = await self._github.get_readme(library.organization, library.name)
+        markdown = await self._github.get_readme(
+            library.organization, library.github_repository, library.directory
+        )
         source = SourceKey(library.organization, library.name, README_SOURCE)
         fingerprint = SourceFingerprint(
             content_sha256=hashlib.sha256(markdown.encode()).hexdigest(),

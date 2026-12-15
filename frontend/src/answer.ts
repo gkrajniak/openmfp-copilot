@@ -67,7 +67,7 @@ export const EXAMPLE_QUESTIONS = [
   'How do I build both server libraries?',
   'Which environment variables configure authentication for the portal server?',
   'How do I add openmfp/portal-ui-lib to an Angular app?',
-  'What is the generic UI feature in Platform Mesh?',
+  'What is the generic UI feature of the Platform Mesh portal-ui-lib?',
 ]
 
 function text(value: unknown): string {

@@ -7,7 +7,9 @@ An AI copilot that answers developer questions about the [OpenMFP](https://githu
 - **MCP server**: the same documentation tools for MCP clients such as Claude Code, over stdio or HTTP.
 - **Two implementations**: a hand-written tool loop on the Anthropic SDK (`/ask`) and a LangGraph agent built with LangChain (`/agent/ask`), for comparison.
 
-Covered repositories (organization/name, because both organizations have `portal-ui-lib`, `portal-server-lib` and `portal`): `openmfp/portal-ui-lib`, `openmfp/portal-server-lib`, `openmfp/webcomponents`, `openmfp/create-micro-frontend`, `openmfp/portal`, `platform-mesh/portal-ui-lib`, `platform-mesh/portal-server-lib`, `platform-mesh/portal`.
+Covered repositories (organization/name, because both organizations have `portal-ui-lib`, `portal-server-lib` and `portal`): `openmfp/portal-ui-lib`, `openmfp/portal-server-lib`, `openmfp/webcomponents`, `openmfp/create-micro-frontend`, `openmfp/portal`, and from the [`platform-mesh/ui`](https://github.com/platform-mesh/ui) monorepo `platform-mesh/portal-ui-lib`, `platform-mesh/portal-server-lib`, `platform-mesh/portal`, `platform-mesh/generic-resource-ui`, `platform-mesh/iam-ui`, `platform-mesh/marketplace-ui` and the workspace itself as `platform-mesh/ui`.
+
+A library in a monorepo keeps its own name; `github_repository` and `directory` say where its README is (for example `ui` and `libs/portal-ui-lib`), and it is read from GitHub's `/repos/{owner}/{repo}/readme/{directory}` endpoint.
 
 ## How it works
 

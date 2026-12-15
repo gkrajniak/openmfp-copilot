@@ -13,15 +13,18 @@ class ReadmeUnavailableError(Exception):
 class ReadmeReader:
     def __init__(self, github: GitHubClient, libraries: Iterable[Library]) -> None:
         self._github = github
-        self._known_repositories = {(library.organization, library.name) for library in libraries}
+        self._libraries = {(library.organization, library.name): library for library in libraries}
 
     async def read(self, organization: Organization, name: str) -> str:
-        if (organization, name) not in self._known_repositories:
+        library = self._libraries.get((organization, name))
+        if library is None:
             raise ReadmeUnavailableError(
                 f"'{organization}/{name}' is not a repository the copilot covers"
             )
         try:
-            return await self._github.get_readme(organization, name)
+            return await self._github.get_readme(
+                organization, library.github_repository, library.directory
+            )
         except ReadmeNotFoundError as error:
             raise ReadmeUnavailableError(str(error)) from error
         except httpx2.HTTPStatusError as error:
