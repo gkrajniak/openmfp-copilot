@@ -87,6 +87,7 @@ The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or t
 | `OPENMFP_COPILOT_ANTHROPIC_API_KEY` | none | Claude API key; falls back to `ANTHROPIC_API_KEY` |
 | `OPENMFP_COPILOT_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Claude model |
 | `OPENMFP_COPILOT_ANTHROPIC_EFFORT` | `low` | Effort: `low`, `medium`, `high`, `xhigh` or `max` |
+| `OPENMFP_COPILOT_PROMPT_CACHE_TTL` | `5m` | How long the agent's prompt cache lives after its last use: `5m` or `1h` |
 | `OPENMFP_COPILOT_VOYAGE_API_KEY` | none | Voyage AI API key; falls back to `VOYAGE_API_KEY` |
 | `OPENMFP_COPILOT_VOYAGE_MODEL` | `voyage-4` | Embedding model (1024 dimensions) |
 | `OPENMFP_COPILOT_RAG_TOP_K` | `14` | Chunks retrieved per question and per `search_docs` call |
@@ -156,6 +157,8 @@ With a history, the backend first counts the tokens of the system prompt, tools,
 3. the end of the request (automatic caching), so a second tool round reuses the first round's prompt, retrieved chunks included.
 
 In a 3-turn conversation (`claude-haiku-5-5`), the second tool round of turn 1 read 2,736 of its 5,692 tokens from the cache, every later answer read the tools and system prompt, and turn 3 also read the first exchange. The answer calls cost 85% of the uncached input price: the retrieved chunks are new in every turn and are saved without being reused when no tool round follows. The follow-up rewrite is not cached, because its prompt changes from the start every time.
+
+`/agent/ask` and `/agent/ask/stream` cache the same way with LangChain's `AnthropicPromptCachingMiddleware`: it marks the end of the system prompt and the last tool definition, and turns on automatic caching for the whole request, so every model call reuses the conversation up to its previous call. Measured in Langfuse (`claude-haiku-5-5`, two conversations): after two `get_readme` results, the second model call read 4,009 of its 8,330 tokens from the cache; the follow-up question read the earlier 8,328 of its 12,168 tokens; a new conversation read 1,527 tokens of system prompt and tools. The first call of a conversation pays the 1.25× write and costs 25% more than without caching; over the four calls the input cost 30% less. The cache lives 5 minutes after its last use, and every read restarts that time. Set `OPENMFP_COPILOT_PROMPT_CACHE_TTL=1h` when users usually ask their follow-up later than that: a 1-hour cache write costs 2× the input price instead of 1.25×, and reads cost 0.1× either way, so it pays off only when most follow-ups come between 5 and 60 minutes after the previous answer. Langfuse shows the time between the traces of a session.
 
 `/ask/stream` and `/agent/ask/stream` send these events:
 

@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,7 +31,7 @@ from openmfp_copilot.agent.graph import (
 from openmfp_copilot.agent.retriever import DocumentChunkRetriever
 from openmfp_copilot.ask.models import TextDelta
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS, AnswerUnavailableError
-from openmfp_copilot.config import Settings
+from openmfp_copilot.config import PromptCacheTtl, Settings
 from openmfp_copilot.documents.readme import ReadmeReader
 from openmfp_copilot.documents.repository import ChunkMatch
 from openmfp_copilot.github.client import GitHubClient
@@ -82,6 +83,7 @@ def agent(
         checkpointer=checkpointer or InMemorySaver(),
         summary_trigger_tokens=summary_trigger_tokens,
         summary_keep_tokens=summary_keep_tokens,
+        prompt_cache_ttl="5m",
         langfuse=tracing.langfuse if tracing else untraced_langfuse(),
         callbacks=[CallbackHandler(public_key=tracing.public_key)] if tracing else [],
     )
@@ -632,3 +634,52 @@ def test_chat_model_uses_a_client_without_sdk_spans(settings: Settings) -> None:
 
     assert isinstance(model.async_client, AsyncAnthropic)
     assert model.async_client.open_telemetry["traces"]["enabled"] is False
+
+
+def claude_message(text: str) -> dict[str, Any]:
+    return {
+        "id": "msg_test",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-haiku-5-5",
+        "content": [{"type": "text", "text": text}],
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
+        "usage": {"input_tokens": 100, "output_tokens": 20},
+    }
+
+
+@pytest.mark.parametrize("ttl", ["5m", "1h"])
+async def test_agent_marks_the_system_prompt_tools_and_conversation_for_caching(
+    settings: Settings, ttl: PromptCacheTtl
+) -> None:
+    requests: list[dict[str, Any]] = []
+
+    def claude_api(request: httpx2.Request) -> httpx2.Response:
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, json=claude_message("Node.js 22."))
+
+    client = AsyncAnthropic(
+        api_key="test-key",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(claude_api)),
+    )
+    model = create_chat_model(settings, client)
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: httpx2.Response(404)))
+    copilot = CopilotAgent(
+        model=model,
+        retriever=DocumentChunkRetriever(search=FakeSearch(matches=[REQUIREMENTS]), k=8),
+        readmes=ReadmeReader(GitHubClient(http), KNOWN_LIBRARIES),
+        libraries=KNOWN_LIBRARIES,
+        checkpointer=InMemorySaver(),
+        summary_trigger_tokens=20_000,
+        prompt_cache_ttl=ttl,
+        langfuse=untraced_langfuse(),
+        callbacks=[],
+    )
+
+    await copilot.ask("Which Node.js version?")
+
+    [body] = requests
+    assert body["cache_control"] == {"type": "ephemeral", "ttl": ttl}
+    assert body["system"][-1]["cache_control"] == {"type": "ephemeral", "ttl": ttl}
+    assert body["tools"][-1]["cache_control"] == {"type": "ephemeral", "ttl": ttl}

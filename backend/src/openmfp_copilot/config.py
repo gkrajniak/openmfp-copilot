@@ -5,6 +5,7 @@ from pydantic import PositiveInt, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 type Effort = Literal["low", "medium", "high", "xhigh", "max"]
+type PromptCacheTtl = Literal["5m", "1h"]
 
 
 class Settings(BaseSettings):
@@ -23,6 +24,7 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = "claude-haiku-5-5"
     anthropic_effort: Effort = "low"
+    prompt_cache_ttl: PromptCacheTtl = "5m"
 
     voyage_api_key: SecretStr | None = None
     voyage_model: str = "voyage-4"
