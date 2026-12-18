@@ -16,9 +16,10 @@ A library in a monorepo keeps its own name; `github_repository` and `directory` 
 ```
 ingest (CLI)   GitHub README + docs/*.md → split by headings → Voyage embeddings → PostgreSQL + pgvector
 
-question       embed question → 8 closest chunks → Claude (Haiku 5.5)
-                                                   ├─ search_docs  (search the chunks again)
-                                                   └─ get_readme   (read a whole README from GitHub)
+question       embed question → 14 closest chunks → Claude (Haiku 5.5)
+                                                    ├─ search_docs   (search the chunks again)
+                                                    ├─ get_readme    (read a whole README from GitHub)
+                                                    └─ get_document  (read a whole docs/ file from GitHub)
                                                  → answer + sources
 ```
 
@@ -83,7 +84,7 @@ The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or t
 | `OPENMFP_COPILOT_VOYAGE_MODEL` | `voyage-4` | Embedding model (1024 dimensions) |
 | `OPENMFP_COPILOT_RAG_TOP_K` | `14` | Chunks retrieved per question and per `search_docs` call |
 | `OPENMFP_COPILOT_CONVERSATION_TOKEN_BUDGET` | `20000` | Input tokens for system prompt, tools, history and question in `/ask`, above which the oldest exchanges are dropped; in `/agent/ask`, the size of a thread above which its older messages are summarized |
-| `OPENMFP_COPILOT_GITHUB_TOKEN` | none | GitHub token for ingest and `get_readme`; without it GitHub allows 60 requests per hour, with it 5,000. A fine-grained token with read-only access to public repositories is enough |
+| `OPENMFP_COPILOT_GITHUB_TOKEN` | none | GitHub token for ingest, `get_readme` and `get_document`; without it GitHub allows 60 requests per hour, with it 5,000. A fine-grained token with read-only access to public repositories is enough |
 | `OPENMFP_COPILOT_DATABASE_URL` | `postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot` | PostgreSQL connection |
 | `OPENMFP_COPILOT_CORS_ORIGINS` | `["http://localhost:5173"]` | Browser origins allowed to call the API |
 | `OPENMFP_COPILOT_ENVIRONMENT` | `local` | `local`, `test` or `production` |
@@ -134,7 +135,7 @@ curl -sN localhost:8000/agent/ask/stream -H 'content-type: application/json' \
 
 ### How a question is answered
 
-Before calling Claude, the backend embeds the question and puts the closest chunks into the prompt. Claude can then search the chunks again with the `search_docs` tool, or read a whole README from GitHub with `get_readme` (GitHub allows 60 unauthenticated requests per hour). After 5 tool rounds the request fails with "too many tool calls". If the retrieval fails (Voyage or database down), the question is answered without chunks.
+Before calling Claude, the backend embeds the question and puts the closest chunks into the prompt. Claude can then search the chunks again with the `search_docs` tool, read a whole README from GitHub with `get_readme`, or read the whole `docs/` file an excerpt comes from with `get_document` (GitHub allows 60 unauthenticated requests per hour). `get_document` only reads Markdown files below the library's `docs/` folder; any other path is refused before GitHub is called. After 5 tool rounds the request fails with "too many tool calls". If the retrieval fails (Voyage or database down), the question is answered without chunks.
 
 With a history, the backend first counts the tokens of the system prompt, tools, question and each earlier exchange with the Claude token counting endpoint, and drops the oldest exchanges until they fit `CONVERSATION_TOKEN_BUDGET` (the retrieved chunks are not counted). A follow-up such as "How do I configure it?" finds nothing on its own, so a short extra Claude call rewrites it into a standalone question ("How do I configure portal-ui-lib?") using the kept exchanges, and that question is used for retrieval. Claude itself gets the exchanges as earlier messages and the question as asked. If the rewrite is refused or cut off, retrieval uses the question as asked.
 
@@ -214,8 +215,9 @@ It prints a line per question and the means with a 95% confidence interval, and 
 | `list_libraries` | The covered repositories (organization, name, kind, GitHub URL) |
 | `search_docs(query)` | The closest documentation excerpts with repository, heading path and cosine distance |
 | `get_readme(organization, name)` | The whole README of one covered repository |
+| `get_document(organization, name, path)` | One whole Markdown file from the `docs/` folder of a covered repository; `path` is the `source_path` of a search result, e.g. `docs/readme-local-setup.md` |
 
-Each tool has a title and MCP tool annotations, hints that clients can use to decide when to ask before a call: all three are read-only and idempotent (calling them again changes nothing), and only `get_readme` is open-world, because it fetches from GitHub; the other two read the server's own data.
+Each tool has a title and MCP tool annotations, hints that clients can use to decide when to ask before a call: all four are read-only and idempotent (calling them again changes nothing), and only `get_readme` and `get_document` are open-world, because they fetch from GitHub; the other two read the server's own data.
 
 It needs the database with ingested chunks and the API keys from `backend/.env`, like the backend.
 

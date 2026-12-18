@@ -161,6 +161,46 @@ async def test_agent_reads_a_readme_with_the_get_readme_tool() -> None:
     assert tool_result.content == "# Platform Mesh Portal\n"
 
 
+async def test_agent_reads_a_docs_file_with_the_get_document_tool() -> None:
+    model = FakeToolCallingModel(
+        responses=[
+            tool_call(
+                "get_document",
+                {
+                    "organization": Organization.OPENMFP,
+                    "name": "portal-ui-lib",
+                    "path": "docs/readme-local-setup.md",
+                },
+            ),
+            AIMessage(content="Turn on the development mode."),
+        ]
+    )
+
+    await agent(
+        model, FakeSearch(), httpx2.Response(200, text="# Local extension development\n")
+    ).ask("How do I develop locally?")
+
+    tool_result = next(m for m in model.calls[1] if isinstance(m, ToolMessage))
+    assert tool_result.content == "# Local extension development\n"
+
+
+async def test_agent_reports_a_path_outside_the_docs_folder_to_the_model() -> None:
+    model = FakeToolCallingModel(
+        responses=[
+            tool_call(
+                "get_document",
+                {"organization": "openmfp", "name": "portal", "path": "AGENTS.md"},
+            ),
+            AIMessage(content="I cannot read that file."),
+        ]
+    )
+
+    await agent(model, FakeSearch()).ask("What is in AGENTS.md?")
+
+    tool_result = next(m for m in model.calls[1] if isinstance(m, ToolMessage))
+    assert str(tool_result.content).startswith("'AGENTS.md' is not a docs/ file")
+
+
 async def test_agent_answers_without_documentation_when_retrieval_fails() -> None:
     model = FakeToolCallingModel(responses=[AIMessage(content="I could not read the docs.")])
 

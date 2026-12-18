@@ -113,13 +113,13 @@ def test_ask_stream_sends_question_with_configured_model(
     assert "output_format" not in call
 
 
-def test_ask_stream_offers_both_tools(
+def test_ask_stream_offers_its_tools(
     client: TestClient, fake_messages: FakeStreamingMessages
 ) -> None:
     client.post("/ask/stream", json={"question": "What is portal-ui-lib?"})
 
     [call] = fake_messages.calls
-    assert [tool["name"] for tool in call["tools"]] == ["get_readme", "search_docs"]
+    assert [tool["name"] for tool in call["tools"]] == ["get_readme", "get_document", "search_docs"]
     assert "with the search_docs tool" in system_text(call)
 
 

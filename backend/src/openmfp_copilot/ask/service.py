@@ -22,7 +22,12 @@ from openmfp_copilot.ask.models import (
     TextDelta,
     ToolCall,
 )
-from openmfp_copilot.ask.tools import GET_README_TOOL_NAME, SEARCH_DOCS_TOOL_NAME, ToolExecutor
+from openmfp_copilot.ask.tools import (
+    GET_DOCUMENT_TOOL_NAME,
+    GET_README_TOOL_NAME,
+    SEARCH_DOCS_TOOL_NAME,
+    ToolExecutor,
+)
 from openmfp_copilot.config import Effort
 from openmfp_copilot.documents.repository import ChunkMatch
 from openmfp_copilot.documents.search import SEARCH_ERRORS, DocumentSearch, format_documentation
@@ -54,8 +59,9 @@ def build_system_prompt(libraries: Iterable[Library]) -> str:
         "A question may come with excerpts from these repositories' documentation in "
         "<documentation> tags, most relevant first. Base the answer on them. If they do not "
         f"cover the question, search the documentation with the {SEARCH_DOCS_TOOL_NAME} tool, "
-        "using other words or one search per part of the question, or read a whole README "
-        f"with the {GET_README_TOOL_NAME} tool. If the documentation does not cover the "
+        "using other words or one search per part of the question, read a whole README "
+        f"with the {GET_README_TOOL_NAME} tool, or read the whole docs/ file an excerpt comes "
+        f"from with the {GET_DOCUMENT_TOOL_NAME} tool. If the documentation does not cover the "
         "question, say so and answer from what you already know. Do not invent function "
         "names, configuration keys or CLI flags; when the answer depends on details you have "
         "not seen, say so.\n\n"

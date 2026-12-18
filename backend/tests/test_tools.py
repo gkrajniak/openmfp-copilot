@@ -10,7 +10,7 @@ from openmfp_copilot.documents.search import DocumentSearch
 from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.libraries.models import Organization
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
-from tests.fakes import FakeSearch, chunk_match, get_readme_call
+from tests.fakes import FakeSearch, chunk_match, get_document_call, get_readme_call
 
 pytestmark = pytest.mark.anyio
 
@@ -37,7 +37,7 @@ def search_docs_call(query: object) -> BetaToolUseBlock:
 
 
 def test_get_readme_definition_is_strict_and_limited_to_known_repositories() -> None:
-    [definition, _] = FakeGitHub().executor().definitions
+    [definition, _, _] = FakeGitHub().executor().definitions
 
     assert definition["name"] == "get_readme"
     assert definition.get("strict") is True
@@ -123,6 +123,130 @@ async def test_get_readme_reports_github_failure_as_error() -> None:
     assert result.get("content") == "GitHub returned status 403 for 'openmfp/portal'"
 
 
+def test_get_document_definition_is_strict_and_asks_for_the_path() -> None:
+    [readme, definition, _] = FakeGitHub().executor().definitions
+
+    assert definition["name"] == "get_document"
+    assert definition.get("strict") is True
+    schema = definition["input_schema"]
+    assert schema.get("additionalProperties") is False
+    assert schema.get("required") == ["organization", "name", "path"]
+    readme_properties = cast(dict[str, object], readme["input_schema"].get("properties"))
+    assert schema.get("properties") == {
+        **readme_properties,
+        "path": {
+            "type": "string",
+            "description": "Path of the docs/ file, e.g. docs/readme-local-setup.md.",
+        },
+    }
+
+
+async def test_get_document_returns_the_docs_file_as_tool_result() -> None:
+    github = FakeGitHub(httpx2.Response(200, text="# Local extension development\n"))
+
+    result = await github.executor().run(
+        get_document_call("openmfp", "portal-ui-lib", "docs/readme-local-setup.md")
+    )
+
+    assert result == {
+        "type": "tool_result",
+        "tool_use_id": "toolu_4",
+        "content": "# Local extension development\n",
+    }
+    [request] = github.requests
+    assert request.url.path == "/repos/openmfp/portal-ui-lib/contents/docs/readme-local-setup.md"
+
+
+async def test_get_document_reads_a_monorepo_file_below_the_library_directory() -> None:
+    github = FakeGitHub()
+
+    await github.executor().run(
+        get_document_call("platform-mesh", "portal-ui-lib", "docs/readme-generic-ui.md")
+    )
+
+    [request] = github.requests
+    assert request.url.path == (
+        "/repos/platform-mesh/ui/contents/libs/portal-ui-lib/docs/readme-generic-ui.md"
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "README.md",
+        "AGENTS.md",
+        "docs/../AGENTS.md",
+        "docs/./guide.md",
+        "/docs/guide.md",
+        "docs/guide.txt",
+        "docs/.hidden.md",
+        "docs/",
+        "src/docs/guide.md",
+        "docs\\guide.md",
+        "docs/guide.md?ref=evil",
+    ],
+)
+async def test_get_document_reads_only_markdown_files_in_the_docs_folder(path: str) -> None:
+    github = FakeGitHub()
+
+    result = await github.executor().run(get_document_call("openmfp", "portal-ui-lib", path))
+
+    assert result.get("is_error") is True
+    assert str(result.get("content")).startswith(f"'{path}' is not a docs/ file")
+    assert github.requests == []
+
+
+async def test_get_document_reads_files_in_docs_subfolders() -> None:
+    github = FakeGitHub()
+
+    result = await github.executor().run(
+        get_document_call("openmfp", "portal", "docs/guides/v1.2/setup_local.md")
+    )
+
+    assert result.get("is_error") is None
+    [request] = github.requests
+    assert request.url.path == "/repos/openmfp/portal/contents/docs/guides/v1.2/setup_local.md"
+
+
+async def test_get_document_rejects_repository_outside_scope_without_calling_github() -> None:
+    github = FakeGitHub()
+
+    result = await github.executor().run(
+        get_document_call("platform-mesh", "webcomponents", "docs/guide.md")
+    )
+
+    assert result.get("is_error") is True
+    assert result.get("content") == (
+        "'platform-mesh/webcomponents' is not a repository the copilot covers"
+    )
+    assert github.requests == []
+
+
+async def test_get_document_reports_a_missing_file_as_error() -> None:
+    github = FakeGitHub(httpx2.Response(404))
+
+    result = await github.executor().run(
+        get_document_call("openmfp", "portal-ui-lib", "docs/gone.md")
+    )
+
+    assert result.get("is_error") is True
+    assert result.get("content") == "Repository 'openmfp/portal-ui-lib' has no file 'docs/gone.md'"
+
+
+async def test_get_document_reports_invalid_input_as_error() -> None:
+    call = BetaToolUseBlock(
+        id="toolu_4",
+        name="get_document",
+        input={"organization": "openmfp", "name": "portal"},
+        type="tool_use",
+    )
+
+    result = await FakeGitHub().executor().run(call)
+
+    assert result.get("is_error") is True
+    assert str(result.get("content")).startswith("Invalid input for get_document")
+
+
 async def test_run_reports_invalid_input_as_error() -> None:
     result = await FakeGitHub().executor().run(get_readme_call("sap", "portal"))
 
@@ -144,7 +268,7 @@ async def test_run_reports_unknown_tool_as_error() -> None:
 
 
 def test_search_docs_definition_is_strict_and_names_the_result_count() -> None:
-    [_, definition] = FakeGitHub().executor().definitions
+    [_, _, definition] = FakeGitHub().executor().definitions
 
     assert definition["name"] == "search_docs"
     assert definition.get("strict") is True
