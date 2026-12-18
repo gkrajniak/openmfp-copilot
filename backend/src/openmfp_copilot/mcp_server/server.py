@@ -56,7 +56,7 @@ class DocumentExcerpt(BaseModel):
 async def connect_resources(settings: Settings) -> AsyncIterator[ServerResources]:
     async with httpx2.AsyncClient() as http, database_sessions(settings) as session_factory:
         yield ServerResources(
-            readmes=ReadmeReader(GitHubClient(http), KNOWN_LIBRARIES),
+            readmes=ReadmeReader(GitHubClient(http, settings.github_token), KNOWN_LIBRARIES),
             search=DocumentSearch(create_embedder(settings), session_factory),
             top_k=settings.rag_top_k,
         )

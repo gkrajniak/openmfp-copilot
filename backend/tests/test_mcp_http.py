@@ -6,6 +6,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from openmfp_copilot import main
 from openmfp_copilot.github.client import GitHubClient
@@ -60,7 +61,7 @@ def test_mcp_tools_use_the_clients_created_at_app_startup(
     readme = httpx2.Response(200, text="# Platform Mesh Portal\n")
     github_requests: list[httpx2.Request] = []
 
-    def fake_github(http: httpx2.AsyncClient) -> GitHubClient:
+    def fake_github(http: httpx2.AsyncClient, token: SecretStr | None) -> GitHubClient:
         def handler(request: httpx2.Request) -> httpx2.Response:
             github_requests.append(request)
             return readme

@@ -2,7 +2,7 @@
 
 An AI copilot that answers developer questions about the [OpenMFP](https://github.com/openmfp) and [Platform Mesh](https://github.com/platform-mesh) libraries and portal apps, grounded in their documentation.
 
-- **Question answering with RAG**: the READMEs of the covered repositories are split into chunks, embedded with [Voyage AI](https://www.voyageai.com) and stored in PostgreSQL with [pgvector](https://github.com/pgvector/pgvector). Each question gets the closest chunks as context, and Claude can search again or read a whole README with tools.
+- **Question answering with RAG**: the READMEs and `docs/` files of the covered repositories are split into chunks, embedded with [Voyage AI](https://www.voyageai.com) and stored in PostgreSQL with [pgvector](https://github.com/pgvector/pgvector). Each question gets the closest chunks as context, and Claude can search again or read a whole README with tools.
 - **Web UI**: a React chat that streams each answer from the LangGraph agent as markdown, shows the tool calls and lists the sources. The agent keeps the conversation on the server, so follow-up questions are answered in its context; "New conversation" starts a new thread.
 - **MCP server**: the same documentation tools for MCP clients such as Claude Code, over stdio or HTTP.
 - **Two implementations**: a hand-written tool loop on the Anthropic SDK (`/ask`) and a LangGraph agent built with LangChain (`/agent/ask`), for comparison.
@@ -14,7 +14,7 @@ A library in a monorepo keeps its own name; `github_repository` and `directory` 
 ## How it works
 
 ```
-ingest (CLI)   GitHub README → split by headings → Voyage embeddings → PostgreSQL + pgvector
+ingest (CLI)   GitHub README + docs/*.md → split by headings → Voyage embeddings → PostgreSQL + pgvector
 
 question       embed question → 8 closest chunks → Claude (Haiku 5.5)
                                                    ├─ search_docs  (search the chunks again)
@@ -59,7 +59,7 @@ cd backend
 uv sync
 cp .env.example .env                              # set the two API keys
 uv run alembic upgrade head                       # create the tables
-uv run python -m openmfp_copilot.ingest           # embed and store the READMEs
+uv run python -m openmfp_copilot.ingest           # embed and store the READMEs and docs/ files
 uv run fastapi dev                                # http://localhost:8000, API docs at /docs
 
 # 3. Frontend, in a second terminal
@@ -83,6 +83,7 @@ The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or t
 | `OPENMFP_COPILOT_VOYAGE_MODEL` | `voyage-4` | Embedding model (1024 dimensions) |
 | `OPENMFP_COPILOT_RAG_TOP_K` | `14` | Chunks retrieved per question and per `search_docs` call |
 | `OPENMFP_COPILOT_CONVERSATION_TOKEN_BUDGET` | `20000` | Input tokens for system prompt, tools, history and question in `/ask`, above which the oldest exchanges are dropped; in `/agent/ask`, the size of a thread above which its older messages are summarized |
+| `OPENMFP_COPILOT_GITHUB_TOKEN` | none | GitHub token for ingest and `get_readme`; without it GitHub allows 60 requests per hour, with it 5,000. A fine-grained token with read-only access to public repositories is enough |
 | `OPENMFP_COPILOT_DATABASE_URL` | `postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot` | PostgreSQL connection |
 | `OPENMFP_COPILOT_CORS_ORIGINS` | `["http://localhost:5173"]` | Browser origins allowed to call the API |
 | `OPENMFP_COPILOT_ENVIRONMENT` | `local` | `local`, `test` or `production` |
@@ -166,15 +167,17 @@ Each turn adds about 2,400–4,300 tokens to the thread, mostly the retrieved ch
 
 ## Documentation ingestion
 
-`ingest` fetches the README of every covered repository, splits it by headings, embeds the chunks with Voyage and stores them. A README whose content (SHA-256) and embedding model did not change since the last run is skipped.
+`ingest` fetches the README of every covered library and every `.md` file under the `docs/` folder of the library's directory (so `libs/portal-ui-lib/docs/` belongs to `platform-mesh/portal-ui-lib` and the root `docs/` of `platform-mesh/ui` to the `ui` workspace). Each file is one source: it is split by headings, embedded with Voyage and stored. The chunks of a `docs/` file start with the file in their heading path, for example `openmfp/portal-ui-lib > docs/readme-luigi-context.md > Luigi Context`; README chunks keep `openmfp/portal-ui-lib > …`. A file whose content (SHA-256) and embedding model did not change since the last run is skipped, and a file that is gone from GitHub is removed. All files of a library are downloaded before anything is stored, so a failed download changes nothing.
+
+An ingest makes one request per README, one file list per library and one request per `docs/` file, about 50 in all: without `OPENMFP_COPILOT_GITHUB_TOKEN`, GitHub's limit of 60 requests per hour allows about one run per hour.
 
 ```bash
 cd backend
-uv run python -m openmfp_copilot.ingest           # only new or changed READMEs
+uv run python -m openmfp_copilot.ingest           # only new or changed files
 uv run python -m openmfp_copilot.ingest --force   # re-ingest everything, e.g. after changing the chunker
 ```
 
-It exits with 1 if a repository failed; the others are still ingested.
+It exits with 1 if a library failed; the others are still ingested.
 
 ### Retrieval eval
 

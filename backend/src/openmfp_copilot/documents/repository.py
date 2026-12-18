@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import delete, func, select
@@ -68,6 +68,29 @@ class DocumentChunkRepository:
             )
             for chunk, chunk_distance in rows.tuples()
         ]
+
+    async def remove_sources_except(
+        self, organization: Organization, repository: str, keep: Collection[str]
+    ) -> list[str]:
+        removed = await self._session.scalars(
+            delete(DocumentSource)
+            .where(
+                DocumentSource.organization == organization,
+                DocumentSource.repository == repository,
+                DocumentSource.source_path.not_in(keep),
+            )
+            .returning(DocumentSource.source_path)
+        )
+        removed_paths = sorted(removed.all())
+        if removed_paths:
+            await self._session.execute(
+                delete(DocumentChunk).where(
+                    DocumentChunk.organization == organization,
+                    DocumentChunk.repository == repository,
+                    DocumentChunk.source_path.in_(removed_paths),
+                )
+            )
+        return removed_paths
 
     async def replace(
         self,

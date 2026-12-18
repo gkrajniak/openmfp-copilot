@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     rag_top_k: PositiveInt = 14
     conversation_token_budget: PositiveInt = 20_000
 
+    github_token: SecretStr | None = None
+
     database_url: PostgresDsn = PostgresDsn(
         "postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot"
     )
