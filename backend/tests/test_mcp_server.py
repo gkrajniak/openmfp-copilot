@@ -46,6 +46,28 @@ async def test_server_describes_itself_and_lists_its_tools() -> None:
     assert all("ctx" not in tool.input_schema.get("properties", {}) for tool in tools)
 
 
+async def test_tools_are_marked_read_only_and_only_get_readme_reaches_outside() -> None:
+    async with Client(server_with()) as client:
+        tools = (await client.list_tools()).tools
+
+    assert {tool.name: tool.title for tool in tools} == {
+        "list_libraries": "List covered libraries",
+        "search_docs": "Search the documentation",
+        "get_readme": "Read a README",
+    }
+    hints = {
+        tool.name: tool.annotations.model_dump(exclude_none=True)
+        for tool in tools
+        if tool.annotations is not None
+    }
+    own_data = {"read_only_hint": True, "idempotent_hint": True, "open_world_hint": False}
+    assert hints == {
+        "list_libraries": own_data,
+        "search_docs": own_data,
+        "get_readme": {**own_data, "open_world_hint": True},
+    }
+
+
 async def test_list_libraries_returns_every_covered_repository() -> None:
     async with Client(server_with()) as client:
         result = await client.call_tool("list_libraries", {})

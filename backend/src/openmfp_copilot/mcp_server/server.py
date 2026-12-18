@@ -7,6 +7,7 @@ import httpx2
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from openmfp_copilot.config import Settings
@@ -20,6 +21,8 @@ from openmfp_copilot.libraries.models import Library, Organization
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
 
 SERVER_NAME = "openmfp-copilot"
+READS_OWN_DATA = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
+READS_GITHUB = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=True)
 INSTRUCTIONS = (
     "Answers questions about the OpenMFP and Platform Mesh libraries and portal apps. "
     "Libraries are identified by organization and name, because both organizations have "
@@ -70,22 +73,26 @@ def create_server(resources: ResourcesFactory) -> MCPServer[ServerResources]:
     )
 
     @server.tool(
+        title="List covered libraries",
+        annotations=READS_OWN_DATA,
         description=(
             "List the OpenMFP and Platform Mesh repositories this server covers, "
             "with organization, name, kind (ui, server, cli, app, micro-frontend or workspace), "
             "GitHub URL, and the GitHub repository and directory that hold its README."
-        )
+        ),
     )
     def list_libraries() -> list[Library]:
         return list(KNOWN_LIBRARIES)
 
     @server.tool(
+        title="Search the documentation",
+        annotations=READS_OWN_DATA,
         description=(
             "Search the documentation of the covered repositories by meaning. Returns the most "
             "relevant excerpts, most relevant first, each with its repository, heading path and "
             "cosine distance (lower is closer). Search once per part when a question involves "
             "several repositories or topics."
-        )
+        ),
     )
     async def search_docs(
         query: Annotated[
@@ -112,10 +119,12 @@ def create_server(resources: ResourcesFactory) -> MCPServer[ServerResources]:
         ]
 
     @server.tool(
+        title="Read a README",
+        annotations=READS_GITHUB,
         description=(
             "Read the whole README of one covered repository from GitHub, as markdown. "
             "Use it when search_docs does not return enough context."
-        )
+        ),
     )
     async def get_readme(
         organization: Organization,

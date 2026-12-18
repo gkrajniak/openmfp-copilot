@@ -212,6 +212,8 @@ It prints a line per question and the means with a 95% confidence interval, and 
 | `search_docs(query)` | The closest documentation excerpts with repository, heading path and cosine distance |
 | `get_readme(organization, name)` | The whole README of one covered repository |
 
+Each tool has a title and MCP tool annotations, hints that clients can use to decide when to ask before a call: all three are read-only and idempotent (calling them again changes nothing), and only `get_readme` is open-world, because it fetches from GitHub; the other two read the server's own data.
+
 It needs the database with ingested chunks and the API keys from `backend/.env`, like the backend.
 
 - **stdio**: the client starts the server as a subprocess. From the repository root:
