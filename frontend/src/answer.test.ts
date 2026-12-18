@@ -113,6 +113,12 @@ describe('describeToolCall', () => {
     expect(
       describeToolCall({ name: 'get_readme', input: { organization: 'platform-mesh', name: 'portal' } }),
     ).toBe('Reading the README of platform-mesh/portal')
+    expect(
+      describeToolCall({
+        name: 'get_document',
+        input: { organization: 'openmfp', name: 'portal-ui-lib', path: 'docs/readme-local-setup.md' },
+      }),
+    ).toBe('Reading docs/readme-local-setup.md of openmfp/portal-ui-lib')
   })
 
   it('falls back to the tool name for unknown tools', () => {

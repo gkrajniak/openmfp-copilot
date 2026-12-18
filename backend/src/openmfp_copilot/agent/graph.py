@@ -32,9 +32,11 @@ from openmfp_copilot.ask.service import (
     build_system_prompt,
 )
 from openmfp_copilot.ask.tools import (
+    GET_DOCUMENT_TOOL_NAME,
     GET_README_TOOL_NAME,
     NO_MATCHES,
     SEARCH_DOCS_TOOL_NAME,
+    DocumentToolInput,
     ReadmeToolInput,
     SearchDocsToolInput,
 )
@@ -166,7 +168,23 @@ def build_tools(retriever: BaseRetriever, readmes: ReadmeReader) -> list[BaseToo
         except ReadmeUnavailableError as error:
             raise ToolException(str(error)) from error
 
-    tools: list[BaseTool] = [search_docs, get_readme]
+    @tool(
+        GET_DOCUMENT_TOOL_NAME,
+        description=(
+            "Read one whole file from the docs/ folder of a covered repository from GitHub, as "
+            "markdown. Use it when an excerpt comes from a docs/ file and the answer needs the "
+            "rest of that file. The path is the part after organization/name in the excerpt's "
+            "source, e.g. docs/readme-local-setup.md."
+        ),
+        args_schema=DocumentToolInput,
+    )
+    async def get_document(organization: Organization, name: str, path: str) -> str:
+        try:
+            return await readmes.read_document(organization, name, path)
+        except ReadmeUnavailableError as error:
+            raise ToolException(str(error)) from error
+
+    tools: list[BaseTool] = [search_docs, get_readme, get_document]
     for copilot_tool in tools:
         copilot_tool.handle_tool_error = True
     return tools

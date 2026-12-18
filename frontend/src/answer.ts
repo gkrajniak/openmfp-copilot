@@ -80,6 +80,8 @@ export function describeToolCall(call: ToolCallStatus): string {
       return `Searching the docs for “${text(call.input.query)}”`
     case 'get_readme':
       return `Reading the README of ${text(call.input.organization)}/${text(call.input.name)}`
+    case 'get_document':
+      return `Reading ${text(call.input.path)} of ${text(call.input.organization)}/${text(call.input.name)}`
     default:
       return `Calling ${call.name}`
   }

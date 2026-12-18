@@ -23,6 +23,17 @@ def message_text(message: Any) -> str:
     return "".join(block["text"] for block in content)
 
 
+def get_document_call(
+    organization: str, name: str, path: str, tool_use_id: str = "toolu_4"
+) -> BetaToolUseBlock:
+    return BetaToolUseBlock(
+        id=tool_use_id,
+        name="get_document",
+        input={"organization": organization, "name": name, "path": path},
+        type="tool_use",
+    )
+
+
 def get_readme_call(organization: str, name: str, tool_use_id: str = "toolu_1") -> BetaToolUseBlock:
     return BetaToolUseBlock(
         id=tool_use_id,
