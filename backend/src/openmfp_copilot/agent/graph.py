@@ -1,11 +1,13 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
 import anyio
+from anthropic import AsyncAnthropic
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -15,12 +17,14 @@ from langchain.agents.middleware import (
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.tools import ToolException, tool
 from langchain_anthropic import ChatAnthropic
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, RemoveMessage
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
+from langfuse import Langfuse, LangfuseAgent, propagate_attributes
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from openmfp_copilot.ask.models import TextDelta
@@ -104,8 +108,9 @@ class AgentAnswer:
     tool_calls: list[AgentToolCall]
 
 
-def create_chat_model(settings: Settings) -> ChatAnthropic:
+def create_chat_model(settings: Settings, client: AsyncAnthropic) -> ChatAnthropic:
     model = ChatAnthropic(
+        async_client=client.with_options(open_telemetry=False),
         model=settings.anthropic_model,
         max_tokens=MAX_TOKENS,
         output_config={"effort": settings.anthropic_effort},
@@ -234,9 +239,13 @@ class CopilotAgent:
         libraries: Sequence[Library],
         checkpointer: BaseCheckpointSaver[Any],
         summary_trigger_tokens: int,
+        langfuse: Langfuse,
+        callbacks: Sequence[BaseCallbackHandler],
         summary_keep_tokens: int = SUMMARY_KEEP_TOKENS,
     ) -> None:
         self._retriever = retriever
+        self._langfuse = langfuse
+        self._callbacks = list(callbacks)
         self._checkpointer = checkpointer
         middleware: list[AgentMiddleware[Any, Any, Any]] = [
             SummarizationMiddleware(
@@ -256,8 +265,32 @@ class CopilotAgent:
             checkpointer=checkpointer,
         )
 
+    @contextmanager
+    def _observe_answer(
+        self, question: str, thread_id: UUID, *, streaming: bool
+    ) -> Iterator[LangfuseAgent]:
+        with (
+            self._langfuse.start_as_current_observation(
+                name="answer-question",
+                as_type="agent",
+                input=question,
+                metadata={"flow": "langgraph-agent", "streaming": streaming},
+            ) as observation,
+            propagate_attributes(session_id=str(thread_id)),
+        ):
+            yield observation
+
+    def _traced(self, config: RunnableConfig) -> RunnableConfig:
+        return {**config, "callbacks": self._callbacks}
+
     async def ask(self, question: str, thread_id: UUID | None = None) -> AgentAnswer:
         thread_id = await self._open_thread(thread_id)
+        with self._observe_answer(question, thread_id, streaming=False) as observation:
+            answer = await self._answer(question, thread_id)
+            observation.update(output=answer.answer)
+            return answer
+
+    async def _answer(self, question: str, thread_id: UUID) -> AgentAnswer:
         config = thread_config(thread_id)
         sources = await self._retrieve(question)
         prompt = question_message(question, sources)
@@ -283,15 +316,23 @@ class CopilotAgent:
     ) -> AsyncIterator[AgentEvent]:
         thread_id = await self._open_thread(thread_id)
         yield AgentThread(thread_id)
+        with self._observe_answer(question, thread_id, streaming=True) as observation:
+            streamed: list[str] = []
+            async for event in self._stream(question, thread_id, streamed):
+                yield event
+            observation.update(output="".join(streamed))
+
+    async def _stream(
+        self, question: str, thread_id: UUID, streamed: list[str]
+    ) -> AsyncIterator[AgentEvent]:
         config = thread_config(thread_id)
         sources = await self._retrieve(question)
         yield AgentSources(sources)
         prompt = question_message(question, sources)
-        streamed: list[str] = []
         final: AIMessage | None = None
         try:
             async for mode, chunk in self._graph.astream(
-                {"messages": [prompt]}, config, stream_mode=["messages", "updates"]
+                {"messages": [prompt]}, self._traced(config), stream_mode=["messages", "updates"]
             ):
                 if mode == "messages":
                     if text := streamed_text(chunk):
@@ -324,7 +365,7 @@ class CopilotAgent:
 
     async def _run(self, prompt: HumanMessage, config: RunnableConfig) -> list[BaseMessage]:
         try:
-            result = await self._graph.ainvoke({"messages": [prompt]}, config)
+            result = await self._graph.ainvoke({"messages": [prompt]}, self._traced(config))
         except ModelCallLimitExceededError as error:
             raise AnswerUnavailableError("too many tool calls") from error
 
@@ -367,7 +408,7 @@ class CopilotAgent:
 
     async def _retrieve(self, question: str) -> list[Document]:
         try:
-            return await self._retriever.ainvoke(question)
+            return await self._retriever.ainvoke(question, {"callbacks": self._callbacks})
         except SEARCH_ERRORS:
             logger.warning("Retrieval failed; answering without documentation", exc_info=True)
             return []

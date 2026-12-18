@@ -1,9 +1,13 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langfuse import Langfuse
+from langfuse.langchain import CallbackHandler
 
 from openmfp_copilot.config import Settings
+
+UNTRACED_KEY = "untraced"
 
 
 class MissingLangfuseKeysError(Exception):
@@ -35,3 +39,15 @@ def langfuse_tracing(settings: Settings) -> Iterator[Langfuse]:
         yield langfuse
     finally:
         langfuse.shutdown()
+
+
+def untraced_langfuse() -> Langfuse:
+    return Langfuse(
+        public_key=UNTRACED_KEY,
+        secret_key=UNTRACED_KEY,
+        tracing_enabled=False,
+    )
+
+
+def langchain_callbacks(settings: Settings) -> list[BaseCallbackHandler]:
+    return [CallbackHandler(public_key=settings.langfuse_public_key)]

@@ -19,10 +19,14 @@ STANDALONE_QUESTION = "How do I configure portal-ui-lib?"
 class LangfuseSpans:
     langfuse: Langfuse
     exporter: InMemorySpanExporter
+    public_key: str
+
+    def finished(self) -> tuple[ReadableSpan, ...]:
+        self.langfuse.flush()
+        return self.exporter.get_finished_spans()
 
     def named(self, name: str) -> ReadableSpan:
-        self.langfuse.flush()
-        [span] = [span for span in self.exporter.get_finished_spans() if span.name == name]
+        [span] = [span for span in self.finished() if span.name == name]
         return span
 
 

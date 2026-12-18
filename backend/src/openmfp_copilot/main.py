@@ -24,7 +24,7 @@ from openmfp_copilot.libraries.repository import (
 )
 from openmfp_copilot.mcp_server.http import create_http_app
 from openmfp_copilot.mcp_server.server import ServerResources
-from openmfp_copilot.observability import langfuse_tracing
+from openmfp_copilot.observability import langchain_callbacks, langfuse_tracing
 
 TRACE_CONTENT: OpenTelemetryOptions = {"traces": {"content_mode": "content"}}
 
@@ -50,12 +50,14 @@ def create_copilot_agent(
 ) -> CopilotAgent:
     search = DocumentSearch(app.state.embedder, app.state.session_factory)
     return CopilotAgent(
-        model=create_chat_model(settings),
+        model=create_chat_model(settings, app.state.anthropic_client),
         retriever=DocumentChunkRetriever(search=search, k=settings.rag_top_k),
         readmes=ReadmeReader(app.state.github_client, KNOWN_LIBRARIES),
         libraries=KNOWN_LIBRARIES,
         checkpointer=checkpointer,
         summary_trigger_tokens=settings.conversation_token_budget,
+        langfuse=app.state.langfuse,
+        callbacks=langchain_callbacks(settings),
     )
 
 

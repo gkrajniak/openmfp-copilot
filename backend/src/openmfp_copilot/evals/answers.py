@@ -36,6 +36,7 @@ from openmfp_copilot.documents.search import SEARCH_ERRORS, DocumentSearch
 from openmfp_copilot.evals.answer_judge import AnswerJudge, JudgeError, explain, grade
 from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
+from openmfp_copilot.observability import untraced_langfuse
 
 DEFAULT_QUESTIONS = Path("evals/retrieval_questions.toml")
 DEFAULT_FLOW_DIR = Path("../.claude/hillclimb/agent-answers")
@@ -187,6 +188,7 @@ async def eval_resources(
     api_key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else None
     async with (
         AsyncAnthropic(api_key=api_key) as judge_client,
+        AsyncAnthropic(api_key=api_key) as agent_client,
         httpx2.AsyncClient() as github_http,
         database_sessions(settings) as session_factory,
     ):
@@ -198,12 +200,14 @@ async def eval_resources(
         checkpointer = InMemorySaver()
         search = DocumentSearch(create_embedder(settings), session_factory)
         agent = CopilotAgent(
-            model=create_chat_model(settings),
+            model=create_chat_model(settings, agent_client),
             retriever=DocumentChunkRetriever(search=search, k=settings.rag_top_k),
             readmes=ReadmeReader(GitHubClient(github_http, settings.github_token), KNOWN_LIBRARIES),
             libraries=KNOWN_LIBRARIES,
             checkpointer=checkpointer,
             summary_trigger_tokens=settings.conversation_token_budget,
+            langfuse=untraced_langfuse(),
+            callbacks=[],
         )
         yield EvalResources(
             agent=agent,
