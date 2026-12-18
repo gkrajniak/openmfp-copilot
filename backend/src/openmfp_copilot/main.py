@@ -67,7 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             postgres_checkpoints(settings.database_url) as checkpointer,
         ):
             app.state.anthropic_client = anthropic_client
-            app.state.github_client = GitHubClient(github_http)
+            app.state.github_client = GitHubClient(github_http, settings.github_token)
             app.state.session_factory = session_factory
             app.state.embedder = create_embedder(settings)
             app.state.copilot_agent = create_copilot_agent(app, settings, checkpointer)

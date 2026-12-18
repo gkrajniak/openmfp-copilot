@@ -2,8 +2,14 @@ from dataclasses import dataclass, field
 
 import httpx2
 import pytest
+from pydantic import SecretStr
 
-from openmfp_copilot.github.client import GitHubClient, ReadmeNotFoundError
+from openmfp_copilot.github.client import (
+    DocumentNotFoundError,
+    GitHubClient,
+    IncompleteFileListError,
+    ReadmeNotFoundError,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -22,6 +28,9 @@ class FakeGitHub:
     ) -> str:
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(self)) as http:
             return await GitHubClient(http).get_readme(owner, repo, directory)
+
+    def client(self, token: SecretStr | None = None) -> GitHubClient:
+        return GitHubClient(httpx2.AsyncClient(transport=httpx2.MockTransport(self)), token)
 
 
 async def test_get_readme_returns_raw_markdown() -> None:
@@ -82,3 +91,70 @@ async def test_get_readme_raises_on_rate_limit() -> None:
         await github.get_readme()
 
     assert error.value.response.status_code == 403
+
+
+async def test_requests_send_the_token_only_when_one_is_configured() -> None:
+    github = FakeGitHub(httpx2.Response(200, text="# Readme\n"))
+
+    await github.client().get_readme("openmfp", "portal")
+    await github.client(SecretStr("ghp_example")).get_readme("openmfp", "portal")
+
+    without_token, with_token = github.requests
+    assert "Authorization" not in without_token.headers
+    assert with_token.headers["Authorization"] == "Bearer ghp_example"
+
+
+async def test_get_file_requests_the_raw_file_from_the_contents_api() -> None:
+    github = FakeGitHub(httpx2.Response(200, text="# Luigi context\n"))
+
+    text = await github.client().get_file(
+        "openmfp", "portal-ui-lib", "docs/readme-luigi-context.md"
+    )
+
+    assert text == "# Luigi context\n"
+    [request] = github.requests
+    assert str(request.url) == (
+        "https://api.github.com/repos/openmfp/portal-ui-lib/contents/docs/readme-luigi-context.md"
+    )
+    assert request.headers["Accept"] == "application/vnd.github.raw+json"
+
+
+async def test_get_file_raises_not_found_for_a_missing_file() -> None:
+    github = FakeGitHub(httpx2.Response(404))
+
+    with pytest.raises(DocumentNotFoundError) as error:
+        await github.client().get_file("openmfp", "portal", "docs/gone.md")
+
+    assert str(error.value) == "Repository 'openmfp/portal' has no file 'docs/gone.md'"
+
+
+async def test_list_markdown_files_returns_markdown_blobs_under_the_directory() -> None:
+    tree = {
+        "truncated": False,
+        "tree": [
+            {"path": "libs/portal-ui-lib/docs", "type": "tree"},
+            {"path": "libs/portal-ui-lib/docs/b.md", "type": "blob"},
+            {"path": "libs/portal-ui-lib/docs/guides/a.md", "type": "blob"},
+            {"path": "libs/portal-ui-lib/docs/logo.png", "type": "blob"},
+            {"path": "libs/portal-ui-lib/docs-old/c.md", "type": "blob"},
+            {"path": "docs/root.md", "type": "blob"},
+        ],
+    }
+    github = FakeGitHub(httpx2.Response(200, json=tree))
+
+    paths = await github.client().list_markdown_files(
+        "platform-mesh", "ui", "libs/portal-ui-lib/docs"
+    )
+
+    assert paths == ["libs/portal-ui-lib/docs/b.md", "libs/portal-ui-lib/docs/guides/a.md"]
+    [request] = github.requests
+    assert str(request.url) == (
+        "https://api.github.com/repos/platform-mesh/ui/git/trees/HEAD?recursive=1"
+    )
+
+
+async def test_list_markdown_files_refuses_a_truncated_file_list() -> None:
+    github = FakeGitHub(httpx2.Response(200, json={"truncated": True, "tree": []}))
+
+    with pytest.raises(IncompleteFileListError):
+        await github.client().list_markdown_files("platform-mesh", "ui", "docs")

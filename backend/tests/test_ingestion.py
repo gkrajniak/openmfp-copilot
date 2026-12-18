@@ -8,9 +8,18 @@ from voyageai.client_async import AsyncClient
 
 from openmfp_copilot.db.session import SessionFactory
 from openmfp_copilot.documents.embeddings import Embedder
-from openmfp_copilot.documents.ingestion import Ingestion, IngestionResult
+from openmfp_copilot.documents.ingestion import (
+    Ingestion,
+    IngestionResult,
+    LibraryIngestionResult,
+)
 from openmfp_copilot.documents.models import EMBEDDING_DIMENSIONS, DocumentChunk, DocumentSource
-from openmfp_copilot.github.client import GitHubClient, ReadmeNotFoundError
+from openmfp_copilot.github.client import (
+    DocumentNotFoundError,
+    GitHubClient,
+    IncompleteFileListError,
+    ReadmeNotFoundError,
+)
 from openmfp_copilot.ingest import parse_args
 from openmfp_copilot.libraries.models import Library
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
@@ -60,16 +69,49 @@ class Setup:
         model: str = "voyage-4",
         force: bool = False,
     ) -> IngestionResult:
-        served = response or httpx2.Response(200, text=README)
+        result = await self.ingest_library(response, library=library, model=model, force=force)
+        return result.sources["README"]
+
+    async def ingest_library(
+        self,
+        readme: httpx2.Response | None = None,
+        *,
+        library: Library = PORTAL_UI_LIB,
+        files: dict[str, httpx2.Response] | None = None,
+        tree: httpx2.Response | None = None,
+        model: str = "voyage-4",
+        force: bool = False,
+    ) -> LibraryIngestionResult:
+        files = files or {}
+        listing = tree or httpx2.Response(
+            200,
+            json={
+                "truncated": False,
+                "tree": [{"path": path, "type": "blob"} for path in files]
+                + [{"path": "src/README.md", "type": "blob"}, {"path": "docs", "type": "tree"}],
+            },
+        )
 
         def serve(request: httpx2.Request) -> httpx2.Response:
             self.requests.append(request)
-            return served
+            path = request.url.path
+            if "/git/trees/" in path:
+                return listing
+            if "/contents/" in path:
+                return files[path.split("/contents/", 1)[1]]
+            return readme or httpx2.Response(200, text=README)
 
         http = httpx2.AsyncClient(transport=httpx2.MockTransport(serve))
         embedder = Embedder(cast(AsyncClient, self.voyage), model)
         ingestion = Ingestion(GitHubClient(http), embedder, self.session_factory)
-        return await ingestion.ingest_readme(library, force=force)
+        return await ingestion.ingest_library(library, force=force)
+
+    async def source_paths(self) -> list[tuple[str, str]]:
+        async with self.session_factory() as session:
+            rows = await session.execute(
+                select(DocumentSource.repository, DocumentSource.source_path)
+            )
+        return sorted((repository, source_path) for repository, source_path in rows)
 
     async def chunk_ids(self) -> list[int]:
         async with self.session_factory() as session:
@@ -112,8 +154,9 @@ async def test_ingest_readme_stores_one_embedded_chunk_per_section(setup: Setup)
 async def test_ingest_readme_stores_a_monorepo_library_under_its_own_name(setup: Setup) -> None:
     await setup.ingest(library=known_library("platform-mesh", "portal-ui-lib"))
 
-    [request] = setup.requests
-    assert request.url.path == "/repos/platform-mesh/ui/readme/libs/portal-ui-lib"
+    readme_request, tree_request = setup.requests
+    assert readme_request.url.path == "/repos/platform-mesh/ui/readme/libs/portal-ui-lib"
+    assert tree_request.url.path == "/repos/platform-mesh/ui/git/trees/HEAD"
     assert setup.voyage.texts[0].startswith("platform-mesh/portal-ui-lib > Portal UI Library\n")
     async with setup.session_factory() as session:
         source = (await session.scalars(select(DocumentSource))).one()
@@ -183,6 +226,77 @@ async def test_ingest_readme_keeps_existing_chunks_when_readme_is_missing(setup:
 
     assert setup.voyage.texts == []
     assert await setup.chunk_ids() == ids_before
+
+
+async def test_ingest_library_stores_each_docs_file_as_its_own_source(setup: Setup) -> None:
+    files = {
+        "libs/portal-ui-lib/docs/readme-generic-ui.md": httpx2.Response(
+            200, text="# Generic UI\nReuse the components.\n"
+        ),
+        "libs/portal-ui-lib/docs/guides/setup.md": httpx2.Response(200, text="# Setup\nRun it.\n"),
+        "libs/portal-server-lib/docs/other.md": httpx2.Response(200, text="# Other\n"),
+        "docs/workspace.md": httpx2.Response(200, text="# Workspace\n"),
+    }
+
+    result = await setup.ingest_library(
+        library=known_library("platform-mesh", "portal-ui-lib"), files=files
+    )
+
+    assert result == LibraryIngestionResult(
+        sources={
+            "README": IngestionResult(unchanged=False, chunks=2),
+            "docs/guides/setup.md": IngestionResult(unchanged=False, chunks=1),
+            "docs/readme-generic-ui.md": IngestionResult(unchanged=False, chunks=1),
+        },
+        removed=[],
+    )
+    assert setup.voyage.texts[2:] == [
+        "platform-mesh/portal-ui-lib > docs/guides/setup.md > Setup\n\nRun it.",
+        "platform-mesh/portal-ui-lib > docs/readme-generic-ui.md > Generic UI\n\n"
+        "Reuse the components.",
+    ]
+    assert await setup.source_paths() == [
+        ("portal-ui-lib", "README"),
+        ("portal-ui-lib", "docs/guides/setup.md"),
+        ("portal-ui-lib", "docs/readme-generic-ui.md"),
+    ]
+
+
+async def test_ingest_library_removes_documents_that_are_gone_from_github(setup: Setup) -> None:
+    guide = {"docs/guide.md": httpx2.Response(200, text="# Guide\nText.\n")}
+    await setup.ingest_library(files=guide)
+    ids_before = await setup.chunk_ids()
+
+    result = await setup.ingest_library()
+
+    assert result.removed == ["docs/guide.md"]
+    assert result.sources == {"README": IngestionResult(unchanged=True)}
+    assert await setup.source_paths() == [("portal-ui-lib", "README")]
+    assert len(await setup.chunk_ids()) == len(ids_before) - 1
+
+
+async def test_ingest_library_changes_nothing_when_a_docs_file_cannot_be_read(
+    setup: Setup,
+) -> None:
+    await setup.ingest()
+    ids_before = await setup.chunk_ids()
+    setup.voyage.texts.clear()
+
+    with pytest.raises(DocumentNotFoundError):
+        await setup.ingest_library(
+            httpx2.Response(200, text=README + "## License\nApache-2.0\n"),
+            files={"docs/guide.md": httpx2.Response(404)},
+        )
+
+    assert setup.voyage.texts == []
+    assert await setup.chunk_ids() == ids_before
+
+
+async def test_ingest_library_fails_on_an_incomplete_file_list(setup: Setup) -> None:
+    with pytest.raises(IncompleteFileListError):
+        await setup.ingest_library(tree=httpx2.Response(200, json={"truncated": True, "tree": []}))
+
+    assert await setup.source_paths() == []
 
 
 def test_ingest_command_accepts_force_flag() -> None:

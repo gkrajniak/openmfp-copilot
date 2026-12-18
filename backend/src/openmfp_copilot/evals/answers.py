@@ -200,7 +200,7 @@ async def eval_resources(
         agent = CopilotAgent(
             model=create_chat_model(settings),
             retriever=DocumentChunkRetriever(search=search, k=settings.rag_top_k),
-            readmes=ReadmeReader(GitHubClient(github_http), KNOWN_LIBRARIES),
+            readmes=ReadmeReader(GitHubClient(github_http, settings.github_token), KNOWN_LIBRARIES),
             libraries=KNOWN_LIBRARIES,
             checkpointer=checkpointer,
             summary_trigger_tokens=settings.conversation_token_budget,
