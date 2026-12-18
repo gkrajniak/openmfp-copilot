@@ -132,15 +132,21 @@ def fake_search(app: FastAPI) -> FakeSearch:
 
 
 @pytest.fixture
-def langfuse_spans(app: FastAPI) -> Iterator[LangfuseSpans]:
+def langfuse_capture() -> Iterator[LangfuseSpans]:
+    public_key = f"pk-lf-{uuid4()}"
     exporter = InMemorySpanExporter()
     langfuse = Langfuse(
-        public_key=f"pk-lf-{uuid4()}",
+        public_key=public_key,
         secret_key="sk-lf-spans-test",
         base_url="http://localhost:1",
         tracer_provider=TracerProvider(),
         span_exporter=exporter,
     )
-    app.dependency_overrides[get_langfuse] = lambda: langfuse
-    yield LangfuseSpans(langfuse, exporter)
+    yield LangfuseSpans(langfuse, exporter, public_key)
     langfuse.shutdown()
+
+
+@pytest.fixture
+def langfuse_spans(app: FastAPI, langfuse_capture: LangfuseSpans) -> LangfuseSpans:
+    app.dependency_overrides[get_langfuse] = lambda: langfuse_capture.langfuse
+    return langfuse_capture

@@ -7,10 +7,12 @@ from uuid import UUID, uuid4
 import anyio
 import httpx2
 import pytest
+from anthropic import AsyncAnthropic
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatResult
+from langfuse.langchain import CallbackHandler
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field, PostgresDsn
@@ -23,16 +25,19 @@ from openmfp_copilot.agent.graph import (
     AgentToolCall,
     ConversationNotFoundError,
     CopilotAgent,
+    create_chat_model,
 )
 from openmfp_copilot.agent.retriever import DocumentChunkRetriever
 from openmfp_copilot.ask.models import TextDelta
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS, AnswerUnavailableError
+from openmfp_copilot.config import Settings
 from openmfp_copilot.documents.readme import ReadmeReader
 from openmfp_copilot.documents.repository import ChunkMatch
 from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.libraries.models import Organization
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
-from tests.fakes import FakeSearch, chunk_match
+from openmfp_copilot.observability import untraced_langfuse
+from tests.fakes import FakeSearch, LangfuseSpans, chunk_match
 
 pytestmark = pytest.mark.anyio
 
@@ -65,6 +70,7 @@ def agent(
     checkpointer: BaseCheckpointSaver[Any] | None = None,
     summary_trigger_tokens: int = 20_000,
     summary_keep_tokens: int = 6_000,
+    tracing: LangfuseSpans | None = None,
 ) -> CopilotAgent:
     served = readme or httpx2.Response(200, text="# Portal\n")
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: served))
@@ -76,6 +82,8 @@ def agent(
         checkpointer=checkpointer or InMemorySaver(),
         summary_trigger_tokens=summary_trigger_tokens,
         summary_keep_tokens=summary_keep_tokens,
+        langfuse=tracing.langfuse if tracing else untraced_langfuse(),
+        callbacks=[CallbackHandler(public_key=tracing.public_key)] if tracing else [],
     )
 
 
@@ -556,3 +564,71 @@ async def test_agent_forgets_a_stopped_turn_without_text() -> None:
     await copilot.ask("How do I install it?", thread.thread_id)
 
     assert contents(model.calls[1]) == [("human", "How do I install it?")]
+
+
+async def test_agent_traces_each_answer_in_the_session_of_its_thread(
+    langfuse_capture: LangfuseSpans,
+) -> None:
+    model = FakeToolCallingModel(
+        responses=[AIMessage(content="Node.js 22."), AIMessage(content="Use nvm.")]
+    )
+    copilot = agent(model, FakeSearch(matches=[REQUIREMENTS]), tracing=langfuse_capture)
+
+    first = await copilot.ask("Which Node.js version?")
+    await copilot.ask("How do I install it?", first.thread_id)
+
+    roots = [span for span in langfuse_capture.finished() if span.name == "answer-question"]
+    assert [
+        (
+            span.attributes["langfuse.observation.input"],
+            span.attributes["langfuse.observation.output"],
+            span.attributes["session.id"],
+        )
+        for span in roots
+        if span.attributes is not None
+    ] == [
+        ("Which Node.js version?", "Node.js 22.", str(first.thread_id)),
+        ("How do I install it?", "Use nvm.", str(first.thread_id)),
+    ]
+
+
+async def test_agent_traces_the_retrieval_and_the_model_call_below_the_answer(
+    langfuse_capture: LangfuseSpans,
+) -> None:
+    model = FakeToolCallingModel(responses=[AIMessage(content="Node.js 22.")])
+
+    await agent(model, FakeSearch(matches=[REQUIREMENTS]), tracing=langfuse_capture).ask(
+        "Which Node.js version?"
+    )
+
+    spans = langfuse_capture.finished()
+    root = langfuse_capture.named("answer-question")
+    types = {
+        span.attributes["langfuse.observation.type"]
+        for span in spans
+        if span.attributes is not None and span.context.trace_id == root.context.trace_id
+    }
+    assert {"retriever", "generation"} <= types
+
+
+async def test_agent_traces_the_streamed_answer_text(langfuse_capture: LangfuseSpans) -> None:
+    model = FakeToolCallingModel(responses=[AIMessage(content="Node.js 22.")])
+
+    await collect(
+        agent(model, FakeSearch(matches=[REQUIREMENTS]), tracing=langfuse_capture),
+        "Which Node.js version?",
+    )
+
+    root = langfuse_capture.named("answer-question")
+    assert root.attributes is not None
+    assert root.attributes["langfuse.observation.output"] == "Node.js 22."
+    assert root.attributes["langfuse.observation.metadata.streaming"] == "true"
+
+
+def test_chat_model_uses_a_client_without_sdk_spans(settings: Settings) -> None:
+    client = AsyncAnthropic(api_key="test-key")
+
+    model = create_chat_model(settings, client)
+
+    assert isinstance(model.async_client, AsyncAnthropic)
+    assert model.async_client.open_telemetry["traces"]["enabled"] is False
