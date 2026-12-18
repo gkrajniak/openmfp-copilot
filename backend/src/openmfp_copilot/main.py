@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager, nullcontext
 from typing import Any
 
 import httpx2
-from anthropic import AsyncAnthropic
+from anthropic import AsyncAnthropic, OpenTelemetryOptions
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -24,12 +24,17 @@ from openmfp_copilot.libraries.repository import (
 )
 from openmfp_copilot.mcp_server.http import create_http_app
 from openmfp_copilot.mcp_server.server import ServerResources
+from openmfp_copilot.observability import langfuse_tracing
+
+TRACE_CONTENT: OpenTelemetryOptions = {"traces": {"content_mode": "content"}}
 
 
 def create_anthropic_client(settings: Settings) -> AsyncAnthropic:
     if settings.anthropic_api_key is None:
-        return AsyncAnthropic()
-    return AsyncAnthropic(api_key=settings.anthropic_api_key.get_secret_value())
+        return AsyncAnthropic(open_telemetry=TRACE_CONTENT)
+    return AsyncAnthropic(
+        api_key=settings.anthropic_api_key.get_secret_value(), open_telemetry=TRACE_CONTENT
+    )
 
 
 def mcp_resources(app: FastAPI, settings: Settings) -> ServerResources:
@@ -60,19 +65,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with (
-            create_anthropic_client(settings) as anthropic_client,
-            httpx2.AsyncClient() as github_http,
-            database_sessions(settings) as session_factory,
-            postgres_checkpoints(settings.database_url) as checkpointer,
-        ):
-            app.state.anthropic_client = anthropic_client
-            app.state.github_client = GitHubClient(github_http, settings.github_token)
-            app.state.session_factory = session_factory
-            app.state.embedder = create_embedder(settings)
-            app.state.copilot_agent = create_copilot_agent(app, settings, checkpointer)
-            async with mcp_app.router.lifespan_context(mcp_app):
-                yield
+        with langfuse_tracing(settings) as langfuse:
+            async with (
+                create_anthropic_client(settings) as anthropic_client,
+                httpx2.AsyncClient() as github_http,
+                database_sessions(settings) as session_factory,
+                postgres_checkpoints(settings.database_url) as checkpointer,
+            ):
+                app.state.langfuse = langfuse
+                app.state.anthropic_client = anthropic_client
+                app.state.github_client = GitHubClient(github_http, settings.github_token)
+                app.state.session_factory = session_factory
+                app.state.embedder = create_embedder(settings)
+                app.state.copilot_agent = create_copilot_agent(app, settings, checkpointer)
+                async with mcp_app.router.lifespan_context(mcp_app):
+                    yield
 
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.state.library_repository = InMemoryLibraryRepository(KNOWN_LIBRARIES)

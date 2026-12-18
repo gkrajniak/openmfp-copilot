@@ -17,9 +17,11 @@ from openmfp_copilot.config import Settings
 from openmfp_copilot.libraries.models import Organization
 from tests.fakes import (
     STANDALONE_QUESTION,
+    FakeClient,
     FakeConversationApi,
     FakeSearch,
     chunk_match,
+    claude_response,
     get_readme_call,
     message_text,
     system_text,
@@ -37,17 +39,11 @@ ANSWER = Answer(
 def answer_response(
     stop_reason: str = "end_turn", parsed_output: Answer | None = ANSWER
 ) -> SimpleNamespace:
-    return SimpleNamespace(stop_reason=stop_reason, parsed_output=parsed_output)
+    return claude_response(stop_reason, parsed_output=parsed_output)
 
 
 def tool_use_response(*tool_uses: BetaToolUseBlock) -> SimpleNamespace:
-    content = list(tool_uses)
-    return SimpleNamespace(
-        stop_reason="tool_use",
-        content=content,
-        parsed_output=None,
-        to_param=lambda: {"role": "assistant", "content": content},
-    )
+    return claude_response("tool_use", list(tool_uses))
 
 
 @dataclass
@@ -70,7 +66,7 @@ class FakeMessages(FakeConversationApi):
 @pytest.fixture
 def fake_messages(app: FastAPI) -> FakeMessages:
     messages = FakeMessages()
-    fake_client = SimpleNamespace(beta=SimpleNamespace(messages=messages))
+    fake_client = FakeClient(messages)
     app.dependency_overrides[get_anthropic_client] = lambda: fake_client
     return messages
 

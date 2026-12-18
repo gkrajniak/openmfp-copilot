@@ -31,6 +31,10 @@ class Settings(BaseSettings):
 
     github_token: SecretStr | None = None
 
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_base_url: str = "http://localhost:3000"
+
     database_url: PostgresDsn = PostgresDsn(
         "postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot"
     )

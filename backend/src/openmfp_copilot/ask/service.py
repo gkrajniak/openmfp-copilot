@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Iterable, Sequence
 
 from anthropic import AsyncAnthropic
 from anthropic.types.beta import BetaMessageParam, BetaToolResultBlockParam, BetaToolUseBlock
+from langfuse import Langfuse
 
 from openmfp_copilot.ask.conversation import (
     CACHE_UNTIL_HERE,
@@ -29,6 +30,7 @@ from openmfp_copilot.ask.tools import (
     ToolExecutor,
 )
 from openmfp_copilot.config import Effort
+from openmfp_copilot.documents.chunking import heading_path
 from openmfp_copilot.documents.repository import ChunkMatch
 from openmfp_copilot.documents.search import SEARCH_ERRORS, DocumentSearch, format_documentation
 from openmfp_copilot.libraries.models import Library
@@ -77,6 +79,18 @@ def build_user_message(question: str, matches: Sequence[ChunkMatch]) -> str:
     return f"<documentation>\n{format_documentation(matches)}\n</documentation>\n\n{question}"
 
 
+def retrieval_output(matches: Sequence[ChunkMatch]) -> list[dict[str, object]]:
+    return [
+        {
+            "source": f"{match.source.organization}/{match.source.repository}/"
+            f"{match.source.source_path}",
+            "heading": heading_path(match.content),
+            "distance": round(match.distance, 4),
+        }
+        for match in matches
+    ]
+
+
 def tool_uses_in(content: Sequence[object]) -> list[BetaToolUseBlock]:
     return [block for block in content if isinstance(block, BetaToolUseBlock)]
 
@@ -92,8 +106,11 @@ class AskService:
         search: DocumentSearch,
         top_k: int,
         token_budget: int,
+        langfuse: Langfuse,
     ) -> None:
         self._client = client
+        self._untraced_client = client.with_options(open_telemetry=False)
+        self._langfuse = langfuse
         self._model = model
         self._effort = effort
         self._tools = tools
@@ -103,24 +120,32 @@ class AskService:
         self._system = [cached_text(build_system_prompt(libraries))]
 
     async def _retrieve(self, question: str) -> list[ChunkMatch]:
-        try:
-            return await self._search.search(question, self._top_k)
-        except SEARCH_ERRORS:
-            logger.warning("Retrieval failed; answering without documentation", exc_info=True)
-            return []
+        with self._langfuse.start_as_current_observation(
+            name="retrieve-docs",
+            as_type="retriever",
+            input={"query": question, "top_k": self._top_k},
+        ) as retrieval:
+            try:
+                matches = await self._search.search(question, self._top_k)
+            except SEARCH_ERRORS:
+                logger.warning("Retrieval failed; answering without documentation", exc_info=True)
+                retrieval.update(level="WARNING", status_message="Retrieval failed")
+                return []
+            retrieval.update(output=retrieval_output(matches))
+            return matches
 
     async def _count_tokens(
         self, messages: list[BetaMessageParam], *, include_prompt: bool = False
     ) -> int:
         if include_prompt:
-            result = await self._client.beta.messages.count_tokens(
+            result = await self._untraced_client.beta.messages.count_tokens(
                 model=self._model,
                 system=self._system,
                 tools=self._tools.definitions,
                 messages=messages,
             )
         else:
-            result = await self._client.beta.messages.count_tokens(
+            result = await self._untraced_client.beta.messages.count_tokens(
                 model=self._model, messages=messages
             )
         return result.input_tokens
@@ -179,6 +204,17 @@ class AskService:
         return matches, messages
 
     async def ask(self, question: str, history: Sequence[Exchange] = ()) -> Answer:
+        with self._langfuse.start_as_current_observation(
+            name="ask",
+            as_type="agent",
+            input={"question": question, "history": len(history)},
+            metadata={"endpoint": "/ask"},
+        ) as trace:
+            answer = await self._answer(question, history)
+            trace.update(output=answer.model_dump(mode="json"))
+            return answer
+
+    async def _answer(self, question: str, history: Sequence[Exchange]) -> Answer:
         _, messages = await self._start(question, history)
 
         for tool_round in range(MAX_TOOL_ROUNDS + 1):
@@ -212,6 +248,22 @@ class AskService:
 
     async def stream(
         self, question: str, history: Sequence[Exchange] = ()
+    ) -> AsyncIterator[StreamEvent]:
+        with self._langfuse.start_as_current_observation(
+            name="ask",
+            as_type="agent",
+            input={"question": question, "history": len(history)},
+            metadata={"endpoint": "/ask/stream"},
+        ) as trace:
+            answer: list[str] = []
+            async for event in self._stream(question, history):
+                if isinstance(event, TextDelta):
+                    answer.append(event.text)
+                yield event
+            trace.update(output="".join(answer))
+
+    async def _stream(
+        self, question: str, history: Sequence[Exchange]
     ) -> AsyncIterator[StreamEvent]:
         matches, messages = await self._start(question, history)
         yield Sources(matches)
@@ -248,4 +300,15 @@ class AskService:
         raise AnswerUnavailableError("too many tool calls")
 
     async def _run_tools(self, tool_uses: list[BetaToolUseBlock]) -> list[BetaToolResultBlockParam]:
-        return list(await asyncio.gather(*(self._tools.run(block) for block in tool_uses)))
+        return list(await asyncio.gather(*(self._run_tool(block) for block in tool_uses)))
+
+    async def _run_tool(self, tool_use: BetaToolUseBlock) -> BetaToolResultBlockParam:
+        with self._langfuse.start_as_current_observation(
+            name=tool_use.name, as_type="tool", input=tool_use.input
+        ) as observation:
+            result = await self._tools.run(tool_use)
+            observation.update(
+                output=result.get("content"),
+                level="ERROR" if result.get("is_error") else "DEFAULT",
+            )
+            return result

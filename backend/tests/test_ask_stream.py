@@ -13,6 +13,7 @@ from openmfp_copilot.api.dependencies import get_anthropic_client
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS
 from tests.fakes import (
     STANDALONE_QUESTION,
+    FakeClient,
     FakeConversationApi,
     FakeSearch,
     chunk_match,
@@ -79,7 +80,7 @@ class FakeStreamingMessages(FakeConversationApi):
 @pytest.fixture
 def fake_messages(app: FastAPI) -> FakeStreamingMessages:
     messages = FakeStreamingMessages()
-    fake_client = SimpleNamespace(beta=SimpleNamespace(messages=messages))
+    fake_client = FakeClient(messages)
     app.dependency_overrides[get_anthropic_client] = lambda: fake_client
     return messages
 
