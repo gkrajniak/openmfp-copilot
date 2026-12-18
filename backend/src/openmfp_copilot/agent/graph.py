@@ -17,6 +17,7 @@ from langchain.agents.middleware import (
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.tools import ToolException, tool
 from langchain_anthropic import ChatAnthropic
+from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
@@ -44,7 +45,7 @@ from openmfp_copilot.ask.tools import (
     ReadmeToolInput,
     SearchDocsToolInput,
 )
-from openmfp_copilot.config import Settings
+from openmfp_copilot.config import PromptCacheTtl, Settings
 from openmfp_copilot.documents.readme import ReadmeReader, ReadmeUnavailableError
 from openmfp_copilot.documents.search import SEARCH_ERRORS
 from openmfp_copilot.libraries.models import Library, Organization
@@ -239,6 +240,7 @@ class CopilotAgent:
         libraries: Sequence[Library],
         checkpointer: BaseCheckpointSaver[Any],
         summary_trigger_tokens: int,
+        prompt_cache_ttl: PromptCacheTtl,
         langfuse: Langfuse,
         callbacks: Sequence[BaseCallbackHandler],
         summary_keep_tokens: int = SUMMARY_KEEP_TOKENS,
@@ -256,6 +258,9 @@ class CopilotAgent:
                 trim_tokens_to_summarize=None,
             ),
             ModelCallLimitMiddleware(run_limit=MAX_MODEL_CALLS, exit_behavior="error"),
+            AnthropicPromptCachingMiddleware(
+                ttl=prompt_cache_ttl, unsupported_model_behavior="ignore"
+            ),
         ]
         self._graph = create_agent(
             model,

@@ -56,6 +56,7 @@ def create_copilot_agent(
         libraries=KNOWN_LIBRARIES,
         checkpointer=checkpointer,
         summary_trigger_tokens=settings.conversation_token_budget,
+        prompt_cache_ttl=settings.prompt_cache_ttl,
         langfuse=app.state.langfuse,
         callbacks=langchain_callbacks(settings),
     )
