@@ -4,12 +4,26 @@ from types import SimpleNamespace
 from typing import Any
 
 from anthropic.types.beta import BetaToolUseBlock, BetaUsage
+from langfuse import Langfuse
+from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from openmfp_copilot.ask.models import StandaloneQuestion
 from openmfp_copilot.documents.repository import ChunkMatch, SourceKey
 from openmfp_copilot.libraries.models import Organization
 
 STANDALONE_QUESTION = "How do I configure portal-ui-lib?"
+
+
+@dataclass
+class LangfuseSpans:
+    langfuse: Langfuse
+    exporter: InMemorySpanExporter
+
+    def named(self, name: str) -> ReadableSpan:
+        self.langfuse.flush()
+        [span] = [span for span in self.exporter.get_finished_spans() if span.name == name]
+        return span
 
 
 class FakeClient:
