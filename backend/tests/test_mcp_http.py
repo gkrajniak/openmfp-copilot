@@ -47,6 +47,11 @@ def test_mcp_endpoint_lists_the_tools_without_a_session(localhost_client: TestCl
     assert "mcp-session-id" not in response.headers
     tools = sse_result(response)["tools"]
     assert [tool["name"] for tool in tools] == ["list_libraries", "search_docs", "get_readme"]
+    assert tools[2]["annotations"] == {
+        "readOnlyHint": True,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    }
 
 
 def test_mcp_tools_use_the_clients_created_at_app_startup(
