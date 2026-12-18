@@ -46,7 +46,7 @@ scripts/                     langfuse-secrets.sh generates the Langfuse secrets
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/) (installs Python 3.14 from `backend/.python-version` if needed)
-- Docker with Compose, for PostgreSQL
+- Docker with Compose, for PostgreSQL and Langfuse (Langfuse alone uses about 2.1 GiB of memory when idle)
 - Node.js (Vite needs 20.19+ or 22.12+; developed with 24) and [pnpm](https://pnpm.io) 12, for the frontend
 - An Anthropic API key from [platform.claude.com](https://platform.claude.com)
 - A Voyage AI API key from [dashboard.voyageai.com](https://dashboard.voyageai.com). Without a payment method on the account, Voyage allows only 3 requests per minute.
@@ -54,13 +54,16 @@ scripts/                     langfuse-secrets.sh generates the Langfuse secrets
 ## Quick start
 
 ```bash
-# 1. Database
+# 1. Database and Langfuse
 docker compose up -d --wait
+scripts/langfuse-secrets.sh                       # once: random secrets in .env.langfuse
+docker compose --env-file .env.langfuse -f compose.langfuse.yaml up -d --wait
+# open http://localhost:3000, sign up, create an organization, a project and an API key pair
 
 # 2. Backend
 cd backend
 uv sync
-cp .env.example .env                              # set the two API keys
+cp .env.example .env                              # set the two API keys and the Langfuse key pair
 uv run alembic upgrade head                       # create the tables
 uv run python -m openmfp_copilot.ingest           # embed and store the READMEs and docs/ files
 uv run fastapi dev                                # http://localhost:8000, API docs at /docs
@@ -71,7 +74,9 @@ pnpm install
 pnpm dev                                          # http://localhost:5173
 ```
 
-Open http://localhost:5173 and ask, for example, "How do I build both server libraries?", then a follow-up such as "Which Node.js version do they need?".
+Open http://localhost:5173 and ask, for example, "How do I build both server libraries?", then a follow-up such as "Which Node.js version do they need?". The conversation appears in Langfuse under Sessions, one trace per answer.
+
+The backend does not start without the Langfuse key pair, so every answer is traced (see [Langfuse](#langfuse)).
 
 ## Configuration
 
@@ -87,6 +92,9 @@ The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or t
 | `OPENMFP_COPILOT_RAG_TOP_K` | `14` | Chunks retrieved per question and per `search_docs` call |
 | `OPENMFP_COPILOT_CONVERSATION_TOKEN_BUDGET` | `20000` | Input tokens for system prompt, tools, history and question in `/ask`, above which the oldest exchanges are dropped; in `/agent/ask`, the size of a thread above which its older messages are summarized |
 | `OPENMFP_COPILOT_GITHUB_TOKEN` | none | GitHub token for ingest, `get_readme` and `get_document`; without it GitHub allows 60 requests per hour, with it 5,000. A fine-grained token with read-only access to public repositories is enough |
+| `OPENMFP_COPILOT_LANGFUSE_PUBLIC_KEY` | none | Langfuse public key (`pk-lf-...`) from the project's API keys; required |
+| `OPENMFP_COPILOT_LANGFUSE_SECRET_KEY` | none | Langfuse secret key (`sk-lf-...`) of the same key pair; required |
+| `OPENMFP_COPILOT_LANGFUSE_BASE_URL` | `http://localhost:3000` | Langfuse instance the traces are sent to |
 | `OPENMFP_COPILOT_DATABASE_URL` | `postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot` | PostgreSQL connection |
 | `OPENMFP_COPILOT_CORS_ORIGINS` | `["http://localhost:5173"]` | Browser origins allowed to call the API |
 | `OPENMFP_COPILOT_ENVIRONMENT` | `local` | `local`, `test` or `production` |
@@ -292,7 +300,14 @@ docker compose --env-file .env.langfuse -f compose.langfuse.yaml up -d --wait
 docker compose --env-file .env.langfuse -f compose.langfuse.yaml down   # stop; add -v to delete its data
 ```
 
-Open http://localhost:3000, sign up (the first account is local to this instance), and create an organization and a project. Compared to the official file, it pins Langfuse 4.101.0, publishes only the web UI (3000) and MinIO (9090, for media uploads from the browser) on localhost, keeps Langfuse's own PostgreSQL off port 5432, turns off Langfuse's usage telemetry, leaves out the optional AI gateway, and starts the worker only after the web container has applied the database migrations. Idle, the six containers use about 2.1 GiB of memory, about 1 GiB of it ClickHouse.
+Open http://localhost:3000, sign up (the first account is local to this instance), and create an organization, a project and an API key pair in the project settings. The backend needs the key pair to start (see [Configuration](#configuration)); the tests and the evals do not.
+
+What is traced:
+
+- **`/agent/ask` and `/agent/ask/stream`** (the web UI): each answer is an `answer-question` trace with the question as input and the answer text as output. All answers of a conversation are in one session, whose id is the agent's `thread_id`. Below the root, Langfuse's LangChain callback handler records the retrieval, each LangGraph step, the tool calls and every Claude call with model, tokens, cost and latency.
+- **`/ask` and `/ask/stream`**: the same `answer-question` root, the `retrieve-docs` step and each tool call; the Claude calls come from the Anthropic SDK's own OpenTelemetry spans, with the messages recorded. The token counting before an answer is not traced.
+
+Answer eval runs are not traced yet. Compared to the official file, it pins Langfuse 4.101.0, publishes only the web UI (3000) and MinIO (9090, for media uploads from the browser) on localhost, keeps Langfuse's own PostgreSQL off port 5432, turns off Langfuse's usage telemetry, leaves out the optional AI gateway, and starts the worker only after the web container has applied the database migrations. Idle, the six containers use about 2.1 GiB of memory, about 1 GiB of it ClickHouse.
 
 ### CI
 
