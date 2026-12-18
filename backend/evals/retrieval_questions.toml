@@ -112,13 +112,14 @@ facts = [
 question = "What is the generic UI feature of the Platform Mesh portal-ui-lib?"
 expected = [
   "platform-mesh/portal-ui-lib > Portal UI Library > Generic UI Feature",
-  "platform-mesh/portal-ui-lib > Portal UI Library > Generic UI Feature > Angular Configuration",
+  "platform-mesh/portal-ui-lib > docs/readme-generic-ui.md > Generic UI Components",
+  "platform-mesh/portal-ui-lib > docs/readme-generic-ui.md > Generic UI Components > Web Components",
 ]
-kind = "partial"
+kind = "docs"
 facts = [
   "It lets you reuse generic UI components as web components without building a micro frontend.",
-  "Configure `angular.json` assets to copy `node_modules/@platform-mesh/portal-ui-lib/assets/` to `/assets/`.",
-  "Details are in the generic UI guide (`docs/readme-generic-ui.md`), not in the README.",
+  "They are reusable Angular components for common UI patterns such as list views and detail views.",
+  "The components are `generic-list-view` (lists of resources, including creating and deleting them), `generic-detail-view` (one resource) and `search-list-dynamic-page` (a full-page list with a Fiori Dynamic Page layout).",
 ]
 
 [[questions]]
@@ -149,10 +150,16 @@ facts = [
 question = "How do I develop a micro frontend locally against a running portal?"
 expected = [
   "openmfp/portal-ui-lib > Portal UI Library > Local Extension Development",
+  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development > Consuming Local Content Configuration",
+  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development > Consuming Local Content Configuration > Development Mode Active",
+  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development > Consuming Local Content Configuration > Defining and Providing your Content Configuration",
 ]
-kind = "partial"
+kind = "docs"
 facts = [
-  "The README points to the local setup guide (`docs/readme-local-setup.md`) for setting up a local instance.",
+  "A development instance of the portal serves local frontends: turn on `Development Mode Active` in its `Settings -> Development` form (Local Development Mode) and save.",
+  "The portal then requests `content-configuration.json` from the configured URLs, for example `http://localhost:4200/assets/content-configuration.json`.",
+  "Set the node's `entityType` to `global` (global navigation) or `project` (navigation inside a project); without `urlTemplateParams.url` the frontend is loaded from the host that serves the configuration, e.g. `http://localhost:4200`.",
+  "With Angular: add `content-configuration.json` to the `assets` folder, serve the app on `localhost:4200`, and open the usual pages in the portal development instance.",
 ]
 
 [[questions]]
