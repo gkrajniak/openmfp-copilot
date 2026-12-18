@@ -14,6 +14,7 @@ from openmfp_copilot.ask.models import Answer, StandaloneQuestion
 from openmfp_copilot.config import Settings
 from openmfp_copilot.libraries.models import Organization
 from openmfp_copilot.main import create_anthropic_client
+from tests.fakes import LangfuseSpans
 
 pytestmark = pytest.mark.usefixtures("fake_search")
 
@@ -69,6 +70,21 @@ def test_ask_traces_claude_calls_but_not_token_counting(
         "anthropic.messages.create",
         "anthropic.messages.create",
     ]
+
+
+def test_ask_traces_the_question_and_the_answer_text(
+    client: TestClient, spans: InMemorySpanExporter, langfuse_spans: LangfuseSpans
+) -> None:
+    client.post("/ask", json={"question": "How do I start a portal?"})
+
+    root = langfuse_spans.named("answer-question")
+    assert root.parent is None
+    assert root.attributes is not None
+    assert root.attributes["langfuse.observation.input"] == "How do I start a portal?"
+    assert root.attributes["langfuse.observation.output"] == "Use portal-ui-lib."
+    assert root.attributes["langfuse.observation.metadata.endpoint"] == '"/ask"'
+    assert root.attributes["langfuse.observation.metadata.history_exchanges"] == "0"
+    assert root.attributes["langfuse.observation.metadata.confidence"] == '"high"'
 
 
 def test_anthropic_client_records_message_content(settings: Settings) -> None:

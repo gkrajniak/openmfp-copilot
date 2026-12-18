@@ -4,22 +4,26 @@ import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from uuid import uuid4
 
 import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langfuse import Langfuse
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import PostgresDsn, SecretStr
 from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from openmfp_copilot.api.dependencies import get_document_search, get_github_client
+from openmfp_copilot.api.dependencies import get_document_search, get_github_client, get_langfuse
 from openmfp_copilot.config import Settings, get_settings
 from openmfp_copilot.db.session import SessionFactory
 from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.main import create_app
-from tests.fakes import FakeSearch
+from tests.fakes import FakeSearch, LangfuseSpans
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 TEST_DATABASE_URL = make_url(
@@ -125,3 +129,18 @@ def fake_search(app: FastAPI) -> FakeSearch:
     search = FakeSearch()
     app.dependency_overrides[get_document_search] = lambda: search
     return search
+
+
+@pytest.fixture
+def langfuse_spans(app: FastAPI) -> Iterator[LangfuseSpans]:
+    exporter = InMemorySpanExporter()
+    langfuse = Langfuse(
+        public_key=f"pk-lf-{uuid4()}",
+        secret_key="sk-lf-spans-test",
+        base_url="http://localhost:1",
+        tracer_provider=TracerProvider(),
+        span_exporter=exporter,
+    )
+    app.dependency_overrides[get_langfuse] = lambda: langfuse
+    yield LangfuseSpans(langfuse, exporter)
+    langfuse.shutdown()

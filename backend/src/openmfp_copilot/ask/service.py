@@ -1,10 +1,11 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import AbstractContextManager
 
 from anthropic import AsyncAnthropic
 from anthropic.types.beta import BetaMessageParam, BetaToolResultBlockParam, BetaToolUseBlock
-from langfuse import Langfuse
+from langfuse import Langfuse, LangfuseAgent
 
 from openmfp_copilot.ask.conversation import (
     CACHE_UNTIL_HERE,
@@ -203,15 +204,23 @@ class AskService:
         ]
         return matches, messages
 
-    async def ask(self, question: str, history: Sequence[Exchange] = ()) -> Answer:
-        with self._langfuse.start_as_current_observation(
-            name="ask",
+    def _observe_answer(
+        self, question: str, history: Sequence[Exchange], *, endpoint: str
+    ) -> AbstractContextManager[LangfuseAgent]:
+        return self._langfuse.start_as_current_observation(
+            name="answer-question",
             as_type="agent",
-            input={"question": question, "history": len(history)},
-            metadata={"endpoint": "/ask"},
-        ) as trace:
+            input=question,
+            metadata={"endpoint": endpoint, "history_exchanges": len(history)},
+        )
+
+    async def ask(self, question: str, history: Sequence[Exchange] = ()) -> Answer:
+        with self._observe_answer(question, history, endpoint="/ask") as trace:
             answer = await self._answer(question, history)
-            trace.update(output=answer.model_dump(mode="json"))
+            trace.update(
+                output=answer.answer,
+                metadata={"organization": answer.organization, "confidence": answer.confidence},
+            )
             return answer
 
     async def _answer(self, question: str, history: Sequence[Exchange]) -> Answer:
@@ -249,12 +258,7 @@ class AskService:
     async def stream(
         self, question: str, history: Sequence[Exchange] = ()
     ) -> AsyncIterator[StreamEvent]:
-        with self._langfuse.start_as_current_observation(
-            name="ask",
-            as_type="agent",
-            input={"question": question, "history": len(history)},
-            metadata={"endpoint": "/ask/stream"},
-        ) as trace:
+        with self._observe_answer(question, history, endpoint="/ask/stream") as trace:
             answer: list[str] = []
             async for event in self._stream(question, history):
                 if isinstance(event, TextDelta):

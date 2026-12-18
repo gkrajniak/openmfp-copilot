@@ -16,6 +16,7 @@ from tests.fakes import (
     FakeClient,
     FakeConversationApi,
     FakeSearch,
+    LangfuseSpans,
     chunk_match,
     get_readme_call,
     parse_events,
@@ -308,3 +309,15 @@ def test_ask_stream_caches_tools_and_system_prompt_and_the_growing_conversation(
     [system_block] = call["system"]
     assert system_block["cache_control"] == {"type": "ephemeral"}
     assert call["cache_control"] == {"type": "ephemeral"}
+
+
+def test_ask_stream_traces_the_question_and_the_streamed_answer_text(
+    client: TestClient, fake_messages: FakeStreamingMessages, langfuse_spans: LangfuseSpans
+) -> None:
+    client.post("/ask/stream", json={"question": "What is portal-ui-lib?"})
+
+    root = langfuse_spans.named("answer-question")
+    assert root.attributes is not None
+    assert root.attributes["langfuse.observation.input"] == "What is portal-ui-lib?"
+    assert root.attributes["langfuse.observation.output"] == "Hello world"
+    assert root.attributes["langfuse.observation.metadata.endpoint"] == '"/ask/stream"'
