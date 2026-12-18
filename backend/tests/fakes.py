@@ -3,13 +3,35 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
-from anthropic.types.beta import BetaToolUseBlock
+from anthropic.types.beta import BetaToolUseBlock, BetaUsage
 
 from openmfp_copilot.ask.models import StandaloneQuestion
 from openmfp_copilot.documents.repository import ChunkMatch, SourceKey
 from openmfp_copilot.libraries.models import Organization
 
 STANDALONE_QUESTION = "How do I configure portal-ui-lib?"
+
+
+class FakeClient:
+    def __init__(self, messages: object) -> None:
+        self.beta = SimpleNamespace(messages=messages)
+
+    def with_options(self, **_: object) -> FakeClient:
+        return self
+
+
+def claude_response(
+    stop_reason: str, content: list[BetaToolUseBlock] | None = None, parsed_output: object = None
+) -> SimpleNamespace:
+    blocks = content or []
+    return SimpleNamespace(
+        model="claude-haiku-5-5",
+        stop_reason=stop_reason,
+        content=blocks,
+        parsed_output=parsed_output,
+        usage=BetaUsage(input_tokens=100, output_tokens=20),
+        to_param=lambda: {"role": "assistant", "content": blocks},
+    )
 
 
 def system_text(call: dict[str, Any]) -> str:
@@ -92,7 +114,7 @@ class FakeConversationApi:
             if self.rewrite_stop_reason == "end_turn"
             else None
         )
-        return SimpleNamespace(stop_reason=self.rewrite_stop_reason, parsed_output=parsed)
+        return claude_response(self.rewrite_stop_reason, parsed_output=parsed)
 
 
 def parse_events(body: str) -> list[tuple[str, Any]]:

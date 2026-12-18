@@ -38,6 +38,8 @@ backend/                     Python 3.14 package (FastAPI), managed with uv
   evals/                     labeled eval questions with key facts
 frontend/                    React + TypeScript app (Vite, Tailwind CSS), managed with pnpm
 compose.yaml                 local PostgreSQL with pgvector
+compose.langfuse.yaml        local Langfuse for traces of the LLM calls
+scripts/                     langfuse-secrets.sh generates the Langfuse secrets
 .github/workflows/           CI for backend and frontend
 ```
 
@@ -279,6 +281,18 @@ pnpm build                         # type check (tsc -b) and production build in
 docker compose up -d --wait   # postgres://copilot:copilot@localhost:5432/openmfp_copilot
 docker compose down           # stop; add -v to delete the data volume
 ```
+
+### Langfuse
+
+[Langfuse](https://langfuse.com) records traces: each step of a request (retrieval, every Claude call, every tool call) with its input, output, token usage, cost and latency. It runs locally from `compose.langfuse.yaml`, a reduced copy of the [official Docker Compose setup](https://langfuse.com/self-hosting/deployment/docker-compose), so no question or documentation excerpt leaves the machine:
+
+```bash
+scripts/langfuse-secrets.sh                                          # once: random secrets in .env.langfuse (gitignored)
+docker compose --env-file .env.langfuse -f compose.langfuse.yaml up -d --wait
+docker compose --env-file .env.langfuse -f compose.langfuse.yaml down   # stop; add -v to delete its data
+```
+
+Open http://localhost:3000, sign up (the first account is local to this instance), and create an organization and a project. Compared to the official file, it pins Langfuse 4.101.0, publishes only the web UI (3000) and MinIO (9090, for media uploads from the browser) on localhost, keeps Langfuse's own PostgreSQL off port 5432, turns off Langfuse's usage telemetry, leaves out the optional AI gateway, and starts the worker only after the web container has applied the database migrations. Idle, the six containers use about 2.1 GiB of memory, about 1 GiB of it ClickHouse.
 
 ### CI
 

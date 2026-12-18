@@ -9,7 +9,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import PostgresDsn
+from pydantic import PostgresDsn, SecretStr
 from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -84,7 +84,13 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 def settings(test_database_url: str) -> Settings:
-    return Settings(environment="test", database_url=PostgresDsn(test_database_url), _env_file=None)
+    return Settings(
+        environment="test",
+        database_url=PostgresDsn(test_database_url),
+        langfuse_public_key="pk-lf-test",
+        langfuse_secret_key=SecretStr("sk-lf-test"),
+        _env_file=None,
+    )
 
 
 @pytest.fixture

@@ -3,6 +3,7 @@ from typing import Annotated, cast
 
 from anthropic import AsyncAnthropic
 from fastapi import Depends, Request
+from langfuse import Langfuse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openmfp_copilot.agent.graph import CopilotAgent
@@ -26,6 +27,10 @@ def get_anthropic_client(request: Request) -> AsyncAnthropic:
 
 def get_github_client(request: Request) -> GitHubClient:
     return cast(GitHubClient, request.app.state.github_client)
+
+
+def get_langfuse(request: Request) -> Langfuse:
+    return cast(Langfuse, request.app.state.langfuse)
 
 
 def get_copilot_agent(request: Request) -> CopilotAgent:
@@ -54,6 +59,7 @@ GitHubClientDep = Annotated[GitHubClient, Depends(get_github_client)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 DocumentSearchDep = Annotated[DocumentSearch, Depends(get_document_search)]
 CopilotAgentDep = Annotated[CopilotAgent, Depends(get_copilot_agent)]
+LangfuseDep = Annotated[Langfuse, Depends(get_langfuse)]
 
 
 def get_ask_service(
@@ -62,6 +68,7 @@ def get_ask_service(
     settings: SettingsDep,
     repository: LibraryRepositoryDep,
     search: DocumentSearchDep,
+    langfuse: LangfuseDep,
 ) -> AskService:
     libraries = repository.list()
     return AskService(
@@ -73,6 +80,7 @@ def get_ask_service(
         search=search,
         top_k=settings.rag_top_k,
         token_budget=settings.conversation_token_budget,
+        langfuse=langfuse,
     )
 
 
