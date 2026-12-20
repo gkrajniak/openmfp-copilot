@@ -17,12 +17,14 @@ from openmfp_copilot.api.ask import API_FAILURE_DETAIL
 from openmfp_copilot.api.dependencies import CopilotAgentDep
 from openmfp_copilot.ask.models import AskRequest, TextDelta
 from openmfp_copilot.ask.service import AnswerUnavailableError
+from openmfp_copilot.config import ClaudeModel
 
 router = APIRouter(tags=["agent"])
 
 
 class AgentAskRequest(AskRequest):
     thread_id: UUID | None = None
+    model: ClaudeModel | None = None
 
 
 class AgentSource(BaseModel):
@@ -55,7 +57,7 @@ class AgentAskResponse(BaseModel):
 )
 async def agent_ask(request: AgentAskRequest, agent: CopilotAgentDep) -> AgentAskResponse:
     try:
-        result = await agent.ask(request.question, request.thread_id)
+        result = await agent.ask(request.question, request.thread_id, request.model)
     except ConversationNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
     except AnswerUnavailableError as error:
@@ -77,7 +79,7 @@ async def agent_ask_stream(
     request: AgentAskRequest, agent: CopilotAgentDep
 ) -> AsyncIterator[ServerSentEvent]:
     try:
-        async for event in agent.stream(request.question, request.thread_id):
+        async for event in agent.stream(request.question, request.thread_id, request.model):
             match event:
                 case AgentThread(thread_id=thread_id):
                     yield ServerSentEvent(event="thread", data={"thread_id": str(thread_id)})

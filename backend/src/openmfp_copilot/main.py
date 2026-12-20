@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from openmfp_copilot.agent.checkpoints import postgres_checkpoints
-from openmfp_copilot.agent.graph import CopilotAgent, create_chat_model
+from openmfp_copilot.agent.graph import CopilotAgent, create_chat_models
 from openmfp_copilot.agent.retriever import DocumentChunkRetriever
 from openmfp_copilot.api import agent, ask, health, libraries
 from openmfp_copilot.config import Settings, get_settings
@@ -49,8 +49,10 @@ def create_copilot_agent(
     app: FastAPI, settings: Settings, checkpointer: BaseCheckpointSaver[Any]
 ) -> CopilotAgent:
     search = DocumentSearch(app.state.embedder, app.state.session_factory)
+    models = create_chat_models(settings, app.state.anthropic_client)
     return CopilotAgent(
-        model=create_chat_model(settings, app.state.anthropic_client),
+        model=models[settings.anthropic_model],
+        model_choices=models,
         retriever=DocumentChunkRetriever(search=search, k=settings.rag_top_k),
         readmes=ReadmeReader(app.state.github_client, KNOWN_LIBRARIES),
         libraries=KNOWN_LIBRARIES,

@@ -21,6 +21,7 @@ from openmfp_copilot.agent.retriever import to_document
 from openmfp_copilot.api.dependencies import get_copilot_agent
 from openmfp_copilot.ask.models import TextDelta
 from openmfp_copilot.ask.service import AnswerUnavailableError
+from openmfp_copilot.config import ClaudeModel
 from openmfp_copilot.libraries.models import Organization
 from tests.fakes import chunk_match, parse_events
 
@@ -47,17 +48,22 @@ class FakeAgent:
     )
     error: Exception | None = None
     questions: list[tuple[str, UUID | None]] = field(default_factory=list)
+    models: list[ClaudeModel | None] = field(default_factory=list)
 
-    async def ask(self, question: str, thread_id: UUID | None = None) -> AgentAnswer:
+    async def ask(
+        self, question: str, thread_id: UUID | None = None, model: ClaudeModel | None = None
+    ) -> AgentAnswer:
         self.questions.append((question, thread_id))
+        self.models.append(model)
         if self.error is not None:
             raise self.error
         return self.answer
 
     async def stream(
-        self, question: str, thread_id: UUID | None = None
+        self, question: str, thread_id: UUID | None = None, model: ClaudeModel | None = None
     ) -> AsyncIterator[AgentEvent]:
         self.questions.append((question, thread_id))
+        self.models.append(model)
         yield AgentThread(THREAD_ID)
         if self.error is not None:
             raise self.error
@@ -164,6 +170,38 @@ def test_agent_ask_rejects_a_thread_id_that_is_not_a_uuid(
     client: TestClient, fake_agent: FakeAgent
 ) -> None:
     response = client.post("/agent/ask", json={"question": "Why?", "thread_id": "chat-1"})
+
+    assert response.status_code == 422
+    assert fake_agent.questions == []
+
+
+def test_agent_ask_uses_the_default_model_when_the_request_names_none(
+    client: TestClient, fake_agent: FakeAgent
+) -> None:
+    client.post("/agent/ask", json={"question": "How do I build it?"})
+
+    assert fake_agent.models == [None]
+
+
+@pytest.mark.parametrize("path", ["/agent/ask", "/agent/ask/stream"])
+def test_agent_ask_passes_the_requested_model_to_the_agent(
+    client: TestClient, fake_agent: FakeAgent, path: str
+) -> None:
+    response = client.post(
+        path, json={"question": "How do I build it?", "model": "claude-sonnet-5-5"}
+    )
+
+    assert response.status_code == 200
+    assert fake_agent.models == ["claude-sonnet-5-5"]
+
+
+@pytest.mark.parametrize("path", ["/agent/ask", "/agent/ask/stream"])
+def test_agent_ask_rejects_a_model_outside_the_allow_list(
+    client: TestClient, fake_agent: FakeAgent, path: str
+) -> None:
+    response = client.post(
+        path, json={"question": "How do I build it?", "model": "claude-haiku-4-5"}
+    )
 
     assert response.status_code == 422
     assert fake_agent.questions == []
