@@ -53,6 +53,8 @@ from openmfp_copilot.documents.search import SEARCH_ERRORS
 from openmfp_copilot.libraries.models import Library, Organization
 
 MAX_MODEL_CALLS = MAX_TOOL_ROUNDS + 1
+THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+THINKING = {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
 UNAVAILABLE_STOP_REASONS = ("refusal", "max_tokens")
 SUMMARY_KEEP_TOKENS = 6_000
 SUMMARY_SOURCE = "summarization"
@@ -140,7 +142,8 @@ def create_chat_model(
         model=model_name or settings.anthropic_model,
         max_tokens=MAX_TOKENS,
         output_config={"effort": settings.anthropic_effort},
-        betas=[FALLBACK_BETA],
+        thinking=THINKING,
+        betas=[FALLBACK_BETA, THINKING_BINDING_BETA],
         model_kwargs={"fallbacks": "default"},
     )
     if settings.anthropic_api_key is not None:
