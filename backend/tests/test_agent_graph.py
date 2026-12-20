@@ -1,6 +1,6 @@
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
@@ -777,3 +777,68 @@ async def test_agent_sends_the_requested_model_to_claude_and_still_caches(
 
     assert [body["model"] for body in requests] == ["claude-haiku-5-5", "claude-fable-5-2"]
     assert requests[1]["cache_control"] == {"type": "ephemeral", "ttl": "5m"}
+
+
+LONG_THINKING_ANSWER = "Node.js 22. " * 40
+
+
+def claude_api_with_thinking(
+    requests: list[httpx2.Request],
+) -> Callable[[httpx2.Request], httpx2.Response]:
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        body = json.loads(request.content)
+        if "You are summarizing" in json.dumps(body["messages"]):
+            return httpx2.Response(200, json=claude_message(SUMMARY))
+        message = claude_message(LONG_THINKING_ANSWER)
+        message["content"].insert(0, {"type": "thinking", "thinking": "", "signature": "sig"})
+        return httpx2.Response(200, json=message)
+
+    return answer
+
+
+@pytest.mark.parametrize("model_name", CLAUDE_MODELS)
+async def test_agent_drops_thinking_blocks_outdated_by_history_edits(
+    settings: Settings, model_name: ClaudeModel
+) -> None:
+    requests: list[httpx2.Request] = []
+    client = AsyncAnthropic(
+        api_key="test-key",
+        http_client=httpx2.AsyncClient(
+            transport=httpx2.MockTransport(claude_api_with_thinking(requests))
+        ),
+    )
+    models = create_chat_models(settings, client)
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: httpx2.Response(404)))
+    copilot = CopilotAgent(
+        model=models[settings.anthropic_model],
+        retriever=DocumentChunkRetriever(search=FakeSearch(matches=[]), k=8),
+        readmes=ReadmeReader(GitHubClient(http), KNOWN_LIBRARIES),
+        libraries=KNOWN_LIBRARIES,
+        checkpointer=InMemorySaver(),
+        summary_trigger_tokens=300,
+        summary_keep_tokens=200,
+        prompt_cache_ttl="5m",
+        langfuse=untraced_langfuse(),
+        callbacks=[],
+        model_choices=models,
+    )
+
+    first = await copilot.ask("Which Node.js version?", model=model_name)
+    await copilot.ask("How do I install it?", first.thread_id, model=model_name)
+    third = await copilot.ask("Which npm version?", first.thread_id, model=model_name)
+
+    assert third.answer == LONG_THINKING_ANSWER
+    bodies = [json.loads(request.content) for request in requests]
+    after_summary = bodies[-1]
+    assert after_summary["model"] == model_name
+    summary, kept_answer, question = after_summary["messages"]
+    assert "Here is a summary" in json.dumps(summary)
+    assert kept_answer["content"][0] == {"type": "thinking", "thinking": "", "signature": "sig"}
+    assert question["content"] == "Which npm version?"
+    for request, body in zip(requests, bodies, strict=True):
+        assert body["thinking"] == {
+            "type": "adaptive",
+            "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+        }
+        assert "thinking-binding-controls-2026-08-01" in request.headers["anthropic-beta"]
