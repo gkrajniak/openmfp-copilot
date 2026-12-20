@@ -222,6 +222,26 @@ uv run python -m openmfp_copilot.evals.answers --variant v1     # after a change
 
 It prints a line per question and the means with a 95% confidence interval, and writes each run to `.claude/hillclimb/agent-answers/<variant>/`: `results.jsonl` (scores, judge reasons, token usage, latency), `traces/` (the full conversation per question) and `errors.jsonl` (attempts that failed, such as API errors or timeouts; they are retried on the next run, and finished questions are skipped). The first run (`claude-haiku-5-5`, 26 questions, 1 repetition) scored `facts_covered` 0.97 ± 0.05, with no invented details and no contradictions, in 43 s for about $0.23, 93% of it for the judge.
 
+#### Comparing models
+
+To compare models, run the eval once per model with `OPENMFP_COPILOT_ANTHROPIC_MODEL` set, into its own folder:
+
+```bash
+OPENMFP_COPILOT_ANTHROPIC_MODEL=claude-sonnet-5-5 uv run python -m openmfp_copilot.evals.answers \
+  --flow-dir ../.claude/hillclimb/agent-models --variant v1
+```
+
+First comparison (2026-12-20, 26 questions, 1 repetition, effort `low`, judged by `claude-sonnet-5-5`), in `.claude/hillclimb/agent-models/`:
+
+| Variant | Model | `facts_covered` | `no_invented` | `no_contradiction` | Latency p50 | Agent cost per answer |
+|---|---|---|---|---|---|---|
+| `baseline` | `claude-haiku-5-5` | 0.96 ± 0.05 | 0.92 ± 0.10 | 1.00 | 3.7 s | $0.0008 |
+| `v1` | `claude-sonnet-5-5` | 0.99 ± 0.02 | 0.96 ± 0.08 | 1.00 | 5.2 s | $0.017 |
+| `v2` | `claude-opus-5-5` | 0.99 ± 0.02 | 0.85 ± 0.14 | 1.00 | 7.3 s | $0.036 |
+| `v3` | `claude-fable-5-2` | 0.99 ± 0.02 | 0.88 ± 0.13 | 1.00 | 6.3 s | $0.069 |
+
+Haiku missed a fact in three answers (q04, q11, q13), the others only in q13, whose answer sits in a docs fragment that ranks low. No model contradicted the docs. Most "invented" details were correct but not in the retrieved docs, such as "restart `ng serve` after changing the proxy config" or the library's `libs/portal-ui-lib` path; the larger models add more of them. The four runs cost $4.55: $3.20 for the agents, $1.35 for the judge. With one repetition the differences are within the confidence intervals, and the judge is the same model as `v1`, so it may favor Sonnet's answers.
+
 ## MCP server
 
 `openmfp_copilot.mcp_server` offers the documentation tools to MCP clients. It has no language model of its own: the client (for example Claude Code) decides when to call the tools and writes the answer.
