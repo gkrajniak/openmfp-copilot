@@ -1,0 +1,33 @@
+{
+  "metrics": [
+    {
+      "id": "facts_covered",
+      "label": "Facts covered",
+      "kind": "float",
+      "scale": 1
+    },
+    {
+      "id": "no_invented",
+      "label": "No invented",
+      "kind": "float",
+      "scale": 1
+    },
+    {
+      "id": "no_contradiction",
+      "label": "No contradict.",
+      "kind": "float",
+      "scale": 1
+    }
+  ],
+  "perf_fields": [
+    {
+      "id": "latency_s",
+      "label": "Latency",
+      "unit": "s"
+    },
+    {
+      "id": "tool_calls",
+      "label": "Tool calls"
+    }
+  ]
+}
