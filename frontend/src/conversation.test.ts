@@ -30,6 +30,7 @@ describe('conversationReducer', () => {
       {
         id: 1,
         question: 'What is portal-ui-lib?',
+        modelName: null,
         answer: {
           status: 'streaming',
           text: '',
@@ -41,6 +42,17 @@ describe('conversationReducer', () => {
       },
     ])
     expect(isStreaming(state)).toBe(true)
+  })
+
+  it('keeps the name of the model chosen for the question', () => {
+    const state = replay({
+      type: 'ask',
+      turnId: 1,
+      question: 'What is portal-ui-lib?',
+      modelName: 'Claude Sonnet 5.5',
+    })
+
+    expect(state.turns[0].modelName).toBe('Claude Sonnet 5.5')
   })
 
   it('applies answer events only to their own turn', () => {

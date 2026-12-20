@@ -3,6 +3,7 @@ import { type AnswerAction, type AnswerState, answerReducer, initialAnswer } fro
 export interface Turn {
   id: number
   question: string
+  modelName: string | null
   answer: AnswerState
 }
 
@@ -11,7 +12,7 @@ export interface ConversationState {
 }
 
 export type ConversationAction =
-  | { type: 'ask'; turnId: number; question: string }
+  | { type: 'ask'; turnId: number; question: string; modelName?: string }
   | { type: 'answer'; turnId: number; action: AnswerAction }
   | { type: 'reset' }
 
@@ -29,6 +30,7 @@ export function conversationReducer(
           {
             id: action.turnId,
             question: action.question,
+            modelName: action.modelName ?? null,
             answer: answerReducer(initialAnswer, { type: 'start' }),
           },
         ],

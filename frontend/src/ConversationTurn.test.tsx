@@ -13,6 +13,7 @@ describe('ConversationTurn', () => {
     const html = render({
       id: 1,
       question: 'How do I configure it?',
+      modelName: null,
       answer: { ...initialAnswer, status: 'streaming' },
     })
 
@@ -25,11 +26,23 @@ describe('ConversationTurn', () => {
     const html = render({
       id: 1,
       question: 'How do I build it?',
+      modelName: null,
       answer: { ...initialAnswer, status: 'stopped', text: 'Run npm' },
     })
 
     expect(html).toContain('<p>Run npm</p>')
     expect(html).toContain('Stopped')
     expect(html).toContain('Copy answer')
+  })
+
+  it('names the model that wrote the answer', () => {
+    const html = render({
+      id: 1,
+      question: 'How do I build it?',
+      modelName: 'Claude Opus 5.5',
+      answer: { ...initialAnswer, status: 'done', text: 'Run npm' },
+    })
+
+    expect(html).toContain('Claude Opus 5.5')
   })
 })

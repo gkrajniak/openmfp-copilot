@@ -53,12 +53,13 @@ export function toAskEvent(message: SseMessage): AskEvent | undefined {
 export async function* askStream(
   question: string,
   threadId: string | null,
+  model: string | null = null,
   signal?: AbortSignal,
 ): AsyncGenerator<AskEvent> {
   const response = await fetch(`${API_BASE_URL}/agent/ask/stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify({ question, thread_id: threadId }),
+    body: JSON.stringify({ question, thread_id: threadId, model }),
     signal,
   })
   if (!response.ok || !response.body) {

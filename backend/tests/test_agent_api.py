@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from openmfp_copilot.agent.catalog import MODEL_CATALOG
 from openmfp_copilot.agent.graph import (
     AgentAnswer,
     AgentEvent,
@@ -21,7 +22,7 @@ from openmfp_copilot.agent.retriever import to_document
 from openmfp_copilot.api.dependencies import get_copilot_agent
 from openmfp_copilot.ask.models import TextDelta
 from openmfp_copilot.ask.service import AnswerUnavailableError
-from openmfp_copilot.config import ClaudeModel
+from openmfp_copilot.config import CLAUDE_MODELS, ClaudeModel, Settings, get_settings
 from openmfp_copilot.libraries.models import Organization
 from tests.fakes import chunk_match, parse_events
 
@@ -205,6 +206,57 @@ def test_agent_ask_rejects_a_model_outside_the_allow_list(
 
     assert response.status_code == 422
     assert fake_agent.questions == []
+
+
+def test_agent_models_lists_the_allowed_models_with_prices_and_the_default(
+    client: TestClient,
+) -> None:
+    response = client.get("/agent/models")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "default": "claude-haiku-5-5",
+        "models": [
+            {
+                "id": "claude-haiku-5-5",
+                "name": "Claude Haiku 5.5",
+                "input_usd_per_mtok": 0.1,
+                "output_usd_per_mtok": 0.5,
+            },
+            {
+                "id": "claude-sonnet-5-5",
+                "name": "Claude Sonnet 5.5",
+                "input_usd_per_mtok": 2.0,
+                "output_usd_per_mtok": 10.0,
+            },
+            {
+                "id": "claude-opus-5-5",
+                "name": "Claude Opus 5.5",
+                "input_usd_per_mtok": 4.0,
+                "output_usd_per_mtok": 20.0,
+            },
+            {
+                "id": "claude-fable-5-2",
+                "name": "Claude Fable 5.2",
+                "input_usd_per_mtok": 8.0,
+                "output_usd_per_mtok": 40.0,
+            },
+        ],
+    }
+
+
+def test_agent_models_reports_the_configured_default(
+    app: FastAPI, client: TestClient, settings: Settings
+) -> None:
+    app.dependency_overrides[get_settings] = lambda: settings.model_copy(
+        update={"anthropic_model": "claude-sonnet-5-5"}
+    )
+
+    assert client.get("/agent/models").json()["default"] == "claude-sonnet-5-5"
+
+
+def test_model_catalog_covers_exactly_the_allowed_models() -> None:
+    assert tuple(info.id for info in MODEL_CATALOG) == CLAUDE_MODELS
 
 
 def test_app_creates_the_copilot_agent_at_startup(app: FastAPI, client: TestClient) -> None:

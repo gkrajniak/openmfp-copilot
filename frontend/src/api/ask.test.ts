@@ -65,6 +65,7 @@ describe('askStream', () => {
     expect(JSON.parse(init.body as string)).toEqual({
       question: 'How do I configure it?',
       thread_id: threadId,
+      model: null,
     })
   })
 
@@ -84,6 +85,21 @@ describe('askStream', () => {
     expect(JSON.parse(init.body as string)).toEqual({
       question: 'What is portal-ui-lib?',
       thread_id: null,
+      model: null,
     })
+  })
+
+  it('sends the chosen model', async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init: RequestInit) => new Response('event: done\ndata: {}\n\n'),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    for await (const _event of askStream('What is portal-ui-lib?', null, 'claude-opus-5-5')) {
+      continue
+    }
+
+    const [, init] = fetchMock.mock.calls[0]
+    expect(JSON.parse(init.body as string).model).toBe('claude-opus-5-5')
   })
 })
