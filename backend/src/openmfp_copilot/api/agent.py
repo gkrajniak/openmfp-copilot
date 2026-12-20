@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
 
+from openmfp_copilot.agent.catalog import MODEL_CATALOG
 from openmfp_copilot.agent.graph import (
     AgentSources,
     AgentThread,
@@ -14,7 +15,7 @@ from openmfp_copilot.agent.graph import (
     ConversationNotFoundError,
 )
 from openmfp_copilot.api.ask import API_FAILURE_DETAIL
-from openmfp_copilot.api.dependencies import CopilotAgentDep
+from openmfp_copilot.api.dependencies import CopilotAgentDep, SettingsDep
 from openmfp_copilot.ask.models import AskRequest, TextDelta
 from openmfp_copilot.ask.service import AnswerUnavailableError
 from openmfp_copilot.config import ClaudeModel
@@ -46,6 +47,26 @@ class AgentAskResponse(BaseModel):
     answer: str
     sources: list[AgentSource]
     tool_calls: list[AgentToolCallResponse]
+
+
+class AgentModel(BaseModel):
+    id: ClaudeModel
+    name: str
+    input_usd_per_mtok: float
+    output_usd_per_mtok: float
+
+
+class AgentModelsResponse(BaseModel):
+    default: ClaudeModel
+    models: list[AgentModel]
+
+
+@router.get("/agent/models")
+async def agent_models(settings: SettingsDep) -> AgentModelsResponse:
+    return AgentModelsResponse(
+        default=settings.anthropic_model,
+        models=[AgentModel.model_validate(info, from_attributes=True) for info in MODEL_CATALOG],
+    )
 
 
 @router.post(

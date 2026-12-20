@@ -1,5 +1,12 @@
 import { type FormEvent, useEffect, useReducer, useRef, useState } from 'react'
 import { askStream } from './api/ask'
+import {
+  chooseModel,
+  describeModel,
+  fetchModels,
+  type ModelCatalog,
+  SELECTED_MODEL_KEY,
+} from './api/models'
 import { EXAMPLE_QUESTIONS } from './answer'
 import {
   conversationReducer,
@@ -20,9 +27,27 @@ function App() {
   const pending = useRef<PendingAnswer | null>(null)
   const lastTurnId = useRef(0)
   const threadEnd = useRef<HTMLDivElement>(null)
+  const [catalog, setCatalog] = useState<ModelCatalog | null>(null)
+  const [model, setModel] = useState<string | null>(null)
 
   const streaming = isStreaming(conversation)
   const turnCount = conversation.turns.length
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchModels(controller.signal)
+      .then((loaded) => {
+        setCatalog(loaded)
+        setModel(chooseModel(loaded, localStorage.getItem(SELECTED_MODEL_KEY)))
+      })
+      .catch(() => setCatalog(null))
+    return () => controller.abort()
+  }, [])
+
+  function selectModel(id: string) {
+    setModel(id)
+    localStorage.setItem(SELECTED_MODEL_KEY, id)
+  }
 
   useEffect(() => {
     if (turnCount > 0) {
@@ -59,10 +84,11 @@ function App() {
     const turnId = ++lastTurnId.current
     const controller = new AbortController()
     pending.current = { turnId, controller }
-    dispatch({ type: 'ask', turnId, question: text })
+    const modelName = catalog?.models.find((option) => option.id === model)?.name
+    dispatch({ type: 'ask', turnId, question: text, modelName })
     setQuestion('')
     try {
-      for await (const askEvent of askStream(text, threadId, controller.signal)) {
+      for await (const askEvent of askStream(text, threadId, model, controller.signal)) {
         dispatch({ type: 'answer', turnId, action: askEvent })
       }
       dispatch({ type: 'answer', turnId, action: { type: 'ended' } })
@@ -153,7 +179,27 @@ function App() {
             }
             className="w-full resize-y rounded-lg border border-slate-300 p-3 text-slate-900 shadow-sm focus:border-slate-500 focus:outline-none"
           />
-          <div className="flex justify-end gap-2">
+          <div className="flex items-center justify-end gap-2">
+            {catalog && model && (
+              <>
+                <label htmlFor="model" className="sr-only">
+                  Model
+                </label>
+                <select
+                  id="model"
+                  value={model}
+                  onChange={(event) => selectModel(event.target.value)}
+                  disabled={streaming}
+                  className="mr-auto rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 disabled:cursor-not-allowed disabled:text-slate-400"
+                >
+                  {catalog.models.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {describeModel(option)}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
             {streaming && (
               <button
                 type="button"

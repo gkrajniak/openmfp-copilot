@@ -6,7 +6,7 @@ import type { Turn } from './conversation'
 const COPIED_FEEDBACK_MS = 2000
 
 export function ConversationTurn({ turn }: { turn: Turn }) {
-  const { question, answer } = turn
+  const { question, modelName, answer } = turn
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -44,6 +44,7 @@ export function ConversationTurn({ turn }: { turn: Turn }) {
         <div className="flex flex-col gap-2">
           <AnswerText markdown={answer.text} />
           <div className="flex items-center justify-end gap-3 text-sm text-slate-500">
+            {modelName && <span className="mr-auto text-xs text-slate-400">{modelName}</span>}
             {answer.status === 'stopped' && <span>Stopped</span>}
             {answer.status !== 'streaming' && (
               <button

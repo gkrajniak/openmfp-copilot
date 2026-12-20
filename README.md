@@ -3,7 +3,7 @@
 An AI copilot that answers developer questions about the [OpenMFP](https://github.com/openmfp) and [Platform Mesh](https://github.com/platform-mesh) libraries and portal apps, grounded in their documentation.
 
 - **Question answering with RAG**: the READMEs and `docs/` files of the covered repositories are split into chunks, embedded with [Voyage AI](https://www.voyageai.com) and stored in PostgreSQL with [pgvector](https://github.com/pgvector/pgvector). Each question gets the closest chunks as context, and Claude can search again or read a whole README with tools.
-- **Web UI**: a React chat that streams each answer from the LangGraph agent as markdown, shows the tool calls and lists the sources. The agent keeps the conversation on the server, so follow-up questions are answered in its context; "New conversation" starts a new thread.
+- **Web UI**: a React chat that streams each answer from the LangGraph agent as markdown, shows the tool calls and lists the sources. The agent keeps the conversation on the server, so follow-up questions are answered in its context; "New conversation" starts a new thread. A dropdown next to Ask picks the Claude model for the next question (with its price; the browser remembers the choice), and each answer names the model that wrote it.
 - **MCP server**: the same documentation tools for MCP clients such as Claude Code, over stdio or HTTP.
 - **Two implementations**: a hand-written tool loop on the Anthropic SDK (`/ask`) and a LangGraph agent built with LangChain (`/agent/ask`), for comparison.
 
@@ -119,6 +119,7 @@ Interactive docs: http://localhost:8000/docs
 | `POST /ask/stream` | The same answer as Server-Sent Events |
 | `POST /agent/ask` | Answer from the LangGraph agent, which remembers the conversation: `{"thread_id", "answer", "sources", "tool_calls"}` |
 | `POST /agent/ask/stream` | The agent's answer as Server-Sent Events; used by the frontend |
+| `GET /agent/models` | The models a question may choose, with name and price per million input/output tokens, and the default: `{"default", "models": [{"id", "name", "input_usd_per_mtok", "output_usd_per_mtok"}]}` |
 | `POST /mcp` | MCP server over Streamable HTTP, see [MCP server](#mcp-server) |
 
 All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`. `/agent/ask` and `/agent/ask/stream` keep the conversation on the server instead: send the `thread_id` of an earlier answer to continue it, or leave it out to start a new one (404, or an `error` event when streaming, for an unknown `thread_id`). They also take an optional `"model"` for that one answer, one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2` (422 for any other); without it the agent uses `OPENMFP_COPILOT_ANTHROPIC_MODEL`. Each model has its own prompt cache, so the first answer after a switch writes the conversation to the cache again.
