@@ -85,7 +85,7 @@ The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or t
 | Variable | Default | Purpose |
 |---|---|---|
 | `OPENMFP_COPILOT_ANTHROPIC_API_KEY` | none | Claude API key; falls back to `ANTHROPIC_API_KEY` |
-| `OPENMFP_COPILOT_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Claude model |
+| `OPENMFP_COPILOT_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Default Claude model; one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2` |
 | `OPENMFP_COPILOT_ANTHROPIC_EFFORT` | `low` | Effort: `low`, `medium`, `high`, `xhigh` or `max` |
 | `OPENMFP_COPILOT_PROMPT_CACHE_TTL` | `5m` | How long the agent's prompt cache lives after its last use: `5m` or `1h` |
 | `OPENMFP_COPILOT_VOYAGE_API_KEY` | none | Voyage AI API key; falls back to `VOYAGE_API_KEY` |
@@ -121,7 +121,7 @@ Interactive docs: http://localhost:8000/docs
 | `POST /agent/ask/stream` | The agent's answer as Server-Sent Events; used by the frontend |
 | `POST /mcp` | MCP server over Streamable HTTP, see [MCP server](#mcp-server) |
 
-All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`. `/agent/ask` and `/agent/ask/stream` keep the conversation on the server instead: send the `thread_id` of an earlier answer to continue it, or leave it out to start a new one (404, or an `error` event when streaming, for an unknown `thread_id`).
+All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`. `/agent/ask` and `/agent/ask/stream` keep the conversation on the server instead: send the `thread_id` of an earlier answer to continue it, or leave it out to start a new one (404, or an `error` event when streaming, for an unknown `thread_id`). They also take an optional `"model"` for that one answer, one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2` (422 for any other); without it the agent uses `OPENMFP_COPILOT_ANTHROPIC_MODEL`. Each model has its own prompt cache, so the first answer after a switch writes the conversation to the cache again.
 
 ```bash
 curl -s localhost:8000/ask -H 'content-type: application/json' \

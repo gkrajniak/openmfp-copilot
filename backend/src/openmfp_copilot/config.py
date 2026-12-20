@@ -1,11 +1,15 @@
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import PositiveInt, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 type Effort = Literal["low", "medium", "high", "xhigh", "max"]
 type PromptCacheTtl = Literal["5m", "1h"]
+type ClaudeModel = Literal[
+    "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"
+]
+CLAUDE_MODELS: tuple[ClaudeModel, ...] = get_args(ClaudeModel.__value__)
 
 
 class Settings(BaseSettings):
@@ -22,7 +26,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173"]
 
     anthropic_api_key: SecretStr | None = None
-    anthropic_model: str = "claude-haiku-5-5"
+    anthropic_model: ClaudeModel = "claude-haiku-5-5"
     anthropic_effort: Effort = "low"
     prompt_cache_ttl: PromptCacheTtl = "5m"
 

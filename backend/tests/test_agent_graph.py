@@ -27,11 +27,12 @@ from openmfp_copilot.agent.graph import (
     ConversationNotFoundError,
     CopilotAgent,
     create_chat_model,
+    create_chat_models,
 )
 from openmfp_copilot.agent.retriever import DocumentChunkRetriever
 from openmfp_copilot.ask.models import TextDelta
 from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS, AnswerUnavailableError
-from openmfp_copilot.config import PromptCacheTtl, Settings
+from openmfp_copilot.config import CLAUDE_MODELS, ClaudeModel, PromptCacheTtl, Settings
 from openmfp_copilot.documents.readme import ReadmeReader
 from openmfp_copilot.documents.repository import ChunkMatch
 from openmfp_copilot.github.client import GitHubClient
@@ -72,6 +73,7 @@ def agent(
     summary_trigger_tokens: int = 20_000,
     summary_keep_tokens: int = 6_000,
     tracing: LangfuseSpans | None = None,
+    model_choices: dict[ClaudeModel, FakeToolCallingModel] | None = None,
 ) -> CopilotAgent:
     served = readme or httpx2.Response(200, text="# Portal\n")
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: served))
@@ -86,6 +88,7 @@ def agent(
         prompt_cache_ttl="5m",
         langfuse=tracing.langfuse if tracing else untraced_langfuse(),
         callbacks=[CallbackHandler(public_key=tracing.public_key)] if tracing else [],
+        model_choices=model_choices,
     )
 
 
@@ -683,3 +686,94 @@ async def test_agent_marks_the_system_prompt_tools_and_conversation_for_caching(
     assert body["cache_control"] == {"type": "ephemeral", "ttl": ttl}
     assert body["system"][-1]["cache_control"] == {"type": "ephemeral", "ttl": ttl}
     assert body["tools"][-1]["cache_control"] == {"type": "ephemeral", "ttl": ttl}
+
+
+async def test_agent_answers_with_the_model_the_question_names() -> None:
+    default = FakeToolCallingModel(responses=[AIMessage(content="From Haiku.")])
+    sonnet = FakeToolCallingModel(
+        responses=[
+            tool_call("search_docs", {"query": "node version"}),
+            AIMessage(content="From Sonnet."),
+        ]
+    )
+    copilot = agent(
+        default, FakeSearch(matches=[REQUIREMENTS]), model_choices={"claude-sonnet-5-5": sonnet}
+    )
+
+    answer = await copilot.ask("Which Node.js version?", model="claude-sonnet-5-5")
+
+    assert answer.answer == "From Sonnet."
+    assert len(sonnet.calls) == 2
+    assert default.calls == []
+
+
+async def test_agent_switches_models_within_one_conversation() -> None:
+    default = FakeToolCallingModel(responses=[AIMessage(content="Node.js 22.")])
+    sonnet = FakeToolCallingModel(responses=[AIMessage(content="Use nvm.")])
+    copilot = agent(default, FakeSearch(matches=[]), model_choices={"claude-sonnet-5-5": sonnet})
+
+    first = await copilot.ask("Which Node.js version?")
+    second = await copilot.ask("How do I install it?", first.thread_id, model="claude-sonnet-5-5")
+
+    assert second.answer == "Use nvm."
+    [sonnet_call] = sonnet.calls
+    assert contents(sonnet_call) == [
+        ("human", "Which Node.js version?"),
+        ("ai", "Node.js 22."),
+        ("human", "How do I install it?"),
+    ]
+
+
+async def test_agent_streams_with_the_model_the_question_names() -> None:
+    default = FakeToolCallingModel(responses=[AIMessage(content="From Haiku.")])
+    opus = FakeToolCallingModel(responses=[AIMessage(content="From Opus.")])
+    copilot = agent(default, FakeSearch(matches=[]), model_choices={"claude-opus-5-5": opus})
+
+    events = [
+        event async for event in copilot.stream("Which Node.js version?", model="claude-opus-5-5")
+    ]
+
+    assert "".join(event.text for event in events if isinstance(event, TextDelta)) == "From Opus."
+    assert default.calls == []
+
+
+def test_chat_models_cover_every_allowed_model(settings: Settings) -> None:
+    models = create_chat_models(settings, AsyncAnthropic(api_key="test-key"))
+
+    assert list(models) == list(CLAUDE_MODELS)
+    assert [model.model for model in models.values()] == list(CLAUDE_MODELS)
+
+
+async def test_agent_sends_the_requested_model_to_claude_and_still_caches(
+    settings: Settings,
+) -> None:
+    requests: list[dict[str, Any]] = []
+
+    def claude_api(request: httpx2.Request) -> httpx2.Response:
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, json=claude_message("Node.js 22."))
+
+    client = AsyncAnthropic(
+        api_key="test-key",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(claude_api)),
+    )
+    models = create_chat_models(settings, client)
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: httpx2.Response(404)))
+    copilot = CopilotAgent(
+        model=models[settings.anthropic_model],
+        retriever=DocumentChunkRetriever(search=FakeSearch(matches=[REQUIREMENTS]), k=8),
+        readmes=ReadmeReader(GitHubClient(http), KNOWN_LIBRARIES),
+        libraries=KNOWN_LIBRARIES,
+        checkpointer=InMemorySaver(),
+        summary_trigger_tokens=20_000,
+        prompt_cache_ttl="5m",
+        langfuse=untraced_langfuse(),
+        callbacks=[],
+        model_choices=models,
+    )
+
+    await copilot.ask("Which Node.js version?")
+    await copilot.ask("Which Node.js version?", model="claude-fable-5-2")
+
+    assert [body["model"] for body in requests] == ["claude-haiku-5-5", "claude-fable-5-2"]
+    assert requests[1]["cache_control"] == {"type": "ephemeral", "ttl": "5m"}
