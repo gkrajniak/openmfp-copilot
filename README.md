@@ -34,6 +34,7 @@ backend/                     Python 3.14 package (FastAPI), managed with uv
     documents/               chunking, embeddings, search, ingestion
     mcp_server/              MCP server (stdio and Streamable HTTP)
     evals/                   retrieval eval, answer eval with an LLM judge
+    docs_keeper/             reviews and rewrites docs so the copilot finds and answers from them
   migrations/                Alembic migrations
   evals/                     labeled eval questions with key facts
 frontend/                    React + TypeScript app (Vite, Tailwind CSS), managed with pnpm
@@ -242,6 +243,20 @@ First comparison (2026-12-20, 26 questions, 1 repetition, effort `low`, judged b
 | `v3` | `claude-fable-5-2` | 0.99 ± 0.02 | 0.88 ± 0.13 | 1.00 | 6.3 s | $0.069 |
 
 Haiku missed a fact in three answers (q04, q11, q13), the others only in q13, whose answer sat in a docs fragment that ranked low. That doc was rewritten as one step-by-step guide ([openmfp/portal-ui-lib#837](https://github.com/openmfp/portal-ui-lib/pull/837)): q13's chunks now rank 7, 1, 13 and 5 instead of 3, 14, 18 and 7, and in a q13 rerun all four models covered all its facts. No model contradicted the docs. Most "invented" details were correct but not in the retrieved docs, such as "restart `ng serve` after changing the proxy config" or the library's `libs/portal-ui-lib` path; the larger models add more of them. The four runs cost $4.55: $3.20 for the agents, $1.35 for the judge. With one repetition the differences are within the confidence intervals, and the judge is the same model as `v1`, so it may favor Sonnet's answers.
+
+## Docs keeper
+
+The copilot is only as good as the docs it reads. `pm_copilot.docs_keeper` checks the docs of a covered library against rules that make them easy to retrieve section by section, and rewrites them. The rules come from measured rewrites ([openmfp/portal-ui-lib#837](https://github.com/openmfp/portal-ui-lib/pull/837)): one numbered procedure per task, with a subheading per step that is a topic of its own; headings that name their topic; screenshot contents as text; sections that read on their own; clear wording; and, for rewrites, every fact kept.
+
+```bash
+cd backend
+uv run python -m pm_copilot.docs_keeper review openmfp/portal-ui-lib
+uv run python -m pm_copilot.docs_keeper rewrite openmfp/portal-ui-lib README --out ../rewrite/README.md --model claude-opus-5-5
+```
+
+`review` reads the README and the `docs/` files, splits each one into the sections the copilot stores, and prints the rule violations per document with a fix and the cost. It changes nothing. `rewrite` reviews one document, then runs a LangGraph loop: Claude rewrites the document from the original and the findings, a second call checks the rewrite against the original for missing facts and invented details, and when the check finds any, the rewrite runs again with them, up to `--max-rounds` (3). It writes the last rewrite to `--out` and prints the fact check, the findings on the rewrite and the cost. Set `PM_COPILOT_GITHUB_TOKEN` when reviewing several libraries: without a token GitHub allows 60 requests per hour.
+
+First rewrite (2026-12-21, `claude-opus-5-5`, $0.51): the openmfp/portal-ui-lib README, 2 rounds, fact check passed, findings 20 → 0. Stored locally in place of the upstream README and with the 10 questions about it relabeled, every question stayed within `rag_top_k`, and the answer eval went from 0.97 to 1.00 facts covered (one repetition). An earlier version of the rules merged all setup steps into one long section, which pushed q18 from rank 1 to 61; that led to the subheading per step. Upstream: [openmfp/portal-ui-lib#840](https://github.com/openmfp/portal-ui-lib/pull/840).
 
 ## MCP server
 

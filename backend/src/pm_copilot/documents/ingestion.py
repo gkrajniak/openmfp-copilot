@@ -35,6 +35,15 @@ def source_title(library: Library, source_path: str) -> str:
     return f"{title}{HEADING_SEPARATOR}{source_path}"
 
 
+async def fetch_library_documents(github: GitHubClient, library: Library) -> dict[str, str]:
+    owner, repo = library.organization, library.github_repository
+    documents = {README_SOURCE: await github.get_readme(owner, repo, library.directory)}
+    prefix = library.path_in_repository("")
+    for path in await github.list_markdown_files(owner, repo, library.docs_directory):
+        documents[path.removeprefix(prefix)] = await github.get_file(owner, repo, path)
+    return documents
+
+
 class Ingestion:
     def __init__(
         self, github: GitHubClient, embedder: Embedder, session_factory: SessionFactory
@@ -46,7 +55,7 @@ class Ingestion:
     async def ingest_library(
         self, library: Library, *, force: bool = False
     ) -> LibraryIngestionResult:
-        documents = await self._fetch_documents(library)
+        documents = await fetch_library_documents(self._github, library)
         sources = {
             source_path: await self._ingest_source(library, source_path, markdown, force=force)
             for source_path, markdown in documents.items()
@@ -56,14 +65,6 @@ class Ingestion:
                 library.organization, library.name, documents.keys()
             )
         return LibraryIngestionResult(sources=sources, removed=removed)
-
-    async def _fetch_documents(self, library: Library) -> dict[str, str]:
-        owner, repo = library.organization, library.github_repository
-        documents = {README_SOURCE: await self._github.get_readme(owner, repo, library.directory)}
-        prefix = library.path_in_repository("")
-        for path in await self._github.list_markdown_files(owner, repo, library.docs_directory):
-            documents[path.removeprefix(prefix)] = await self._github.get_file(owner, repo, path)
-        return documents
 
     async def _ingest_source(
         self, library: Library, source_path: str, markdown: str, *, force: bool
