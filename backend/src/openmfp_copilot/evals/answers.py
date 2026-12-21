@@ -26,7 +26,7 @@ from sqlalchemy import select
 from openmfp_copilot.agent.graph import CopilotAgent, create_chat_model, thread_config
 from openmfp_copilot.agent.retriever import DocumentChunkRetriever
 from openmfp_copilot.ask.service import AnswerUnavailableError, build_system_prompt
-from openmfp_copilot.config import Settings, get_settings
+from openmfp_copilot.config import PromptCacheTtl, Settings, get_settings
 from openmfp_copilot.db.session import SessionFactory, database_sessions
 from openmfp_copilot.documents.chunking import heading_path
 from openmfp_copilot.documents.embeddings import create_embedder
@@ -34,6 +34,7 @@ from openmfp_copilot.documents.models import DocumentChunk
 from openmfp_copilot.documents.readme import ReadmeReader
 from openmfp_copilot.documents.search import SEARCH_ERRORS, DocumentSearch
 from openmfp_copilot.evals.answer_judge import AnswerJudge, JudgeError, explain, grade
+from openmfp_copilot.evals.cost import usage_cost_usd
 from openmfp_copilot.github.client import GitHubClient
 from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
 from openmfp_copilot.observability import untraced_langfuse
@@ -74,6 +75,24 @@ class EvalResources:
     sections: dict[str, str]
     system_prompt: str
     agent_model: str
+
+
+@dataclass
+class CostBudget:
+    limit_usd: float | None
+    cache_ttl: PromptCacheTtl
+    spent_usd: float = 0.0
+    skipped: int = 0
+
+    @property
+    def exhausted(self) -> bool:
+        return self.limit_usd is not None and self.spent_usd >= self.limit_usd
+
+    def add_row(self, row: dict[str, Any]) -> None:
+        self.spent_usd += sum(row_cost_usd(row, self.cache_ttl))
+
+    def add_error(self, error: dict[str, Any], agent_model: str) -> None:
+        self.spent_usd += error_cost_usd(error, agent_model, self.cache_ttl)
 
 
 class AttemptFailedError(Exception):
@@ -322,6 +341,7 @@ async def evaluate(
     reps: int,
     concurrency: int,
     timeout_s: float,
+    budget: CostBudget,
 ) -> None:
     done = writer.done()
     todo = [(case, rep) for case in cases for rep in range(reps) if (case.id, rep) not in done]
@@ -331,19 +351,28 @@ async def evaluate(
 
         async def attempt(case: AnswerCase, rep: int) -> None:
             async with semaphore:
+                if budget.exhausted:
+                    budget.skipped += 1
+                    print(f"{case.id} rep{rep} skipped: cost cap reached", file=sys.stderr)
+                    return
+                error: dict[str, Any] | None = None
                 try:
                     async with asyncio.timeout(timeout_s):
                         row, transcript = await run_case(resources, case, rep)
                 except AttemptFailedError as failure:
-                    writer.write_error(
-                        error_row(case, rep, failure.failure_class, failure.detail, failure.usage)
+                    error = error_row(
+                        case, rep, failure.failure_class, failure.detail, failure.usage
                     )
                 except TimeoutError:
-                    writer.write_error(error_row(case, rep, "timeout", f"over {timeout_s} s"))
-                except (anthropic.APIError, *SEARCH_ERRORS) as error:
-                    writer.write_error(error_row(case, rep, "api_error", repr(error)))
+                    error = error_row(case, rep, "timeout", f"over {timeout_s} s")
+                except (anthropic.APIError, *SEARCH_ERRORS) as api_error:
+                    error = error_row(case, rep, "api_error", repr(api_error))
                 else:
                     writer.write_result(row, transcript)
+                    budget.add_row(row)
+                if error is not None:
+                    writer.write_error(error)
+                    budget.add_error(error, resources.agent_model)
                 print(f"{case.id} rep{rep} finished", file=sys.stderr)
 
         await asyncio.gather(*(attempt(case, rep) for case, rep in todo))
@@ -363,6 +392,61 @@ def error_row(
         "detail": detail,
         "usage": usage,
     }
+
+
+def row_cost_usd(row: dict[str, Any], cache_ttl: PromptCacheTtl) -> tuple[float, float]:
+    agent = usage_cost_usd(row["model"], row["usage"], cache_ttl) if "usage" in row else 0.0
+    judge = (
+        usage_cost_usd(row["judge_model"], row["judge_usage"], "5m")
+        if "judge_usage" in row
+        else 0.0
+    )
+    return agent, judge
+
+
+def error_cost_usd(error: dict[str, Any], agent_model: str, cache_ttl: PromptCacheTtl) -> float:
+    usage = error.get("usage")
+    if not usage:
+        return 0.0
+    if all(isinstance(value, dict) for value in usage.values()):
+        return sum(
+            usage_cost_usd(model, model_usage, cache_ttl) for model, model_usage in usage.items()
+        )
+    return usage_cost_usd(agent_model, usage, cache_ttl)
+
+
+def format_cost(
+    rows: Sequence[dict[str, Any]],
+    errors: Sequence[dict[str, Any]],
+    agent_model: str,
+    cache_ttl: PromptCacheTtl,
+) -> str:
+    costs = [row_cost_usd(row, cache_ttl) for row in rows]
+    agent = sum(cost[0] for cost in costs)
+    judge = sum(cost[1] for cost in costs)
+    failed = sum(error_cost_usd(error, agent_model, cache_ttl) for error in errors)
+    return (
+        f"cost ${agent + judge + failed:.3f} "
+        f"(agent ${agent:.3f}, judge ${judge:.3f}, failed attempts ${failed:.3f})"
+    )
+
+
+def gate_failures(
+    rows: Sequence[dict[str, Any]], errors: Sequence[dict[str, Any]], skipped: int
+) -> list[str]:
+    failures = [
+        f"{row['prompt_id']} rep{row['rep']} contradicts the documentation"
+        for row in rows
+        if row.get("status") == "ok" and row["grade"]["no_contradiction"] < 1
+    ]
+    done = {(row["prompt_id"], row["rep"]) for row in rows}
+    unresolved = sorted({(error["prompt_id"], error["rep"]) for error in errors} - done)
+    failures.extend(
+        f"{prompt_id} rep{rep} has no answer: the attempt failed" for prompt_id, rep in unresolved
+    )
+    if skipped:
+        failures.append(f"{skipped} attempts skipped because the cost cap was reached")
+    return failures
 
 
 def format_summary(rows: Sequence[dict[str, Any]], errors: Sequence[dict[str, Any]]) -> str:
@@ -416,6 +500,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--reps", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--timeout-s", type=float, default=300.0)
+    parser.add_argument("--max-cost-usd", type=float, default=None)
     args = parser.parse_args(argv)
     if not VARIANT_NAME.match(args.variant):
         parser.error("--variant must be 'baseline' or v<N>")
@@ -434,10 +519,18 @@ def main(argv: list[str] | None = None) -> None:
     cases = select_cases(load_answer_cases(args.questions), args.cases)
     ensure_state(args.flow_dir)
     writer = RunWriter(args.flow_dir / args.variant)
+    settings = get_settings()
+    budget = CostBudget(args.max_cost_usd, settings.prompt_cache_ttl)
     asyncio.run(
-        evaluate(get_settings(), cases, writer, args.reps, args.concurrency, args.timeout_s)
+        evaluate(settings, cases, writer, args.reps, args.concurrency, args.timeout_s, budget)
     )
-    print(format_summary(writer.rows(), writer.errors()))
+    rows, errors = writer.rows(), writer.errors()
+    print(format_summary(rows, errors))
+    print(format_cost(rows, errors, settings.anthropic_model, settings.prompt_cache_ttl))
+    failures = gate_failures(rows, errors, budget.skipped)
+    if failures:
+        print("\nFAILED:\n" + "\n".join(f"- {failure}" for failure in failures))
+        sys.exit(1)
 
 
 if __name__ == "__main__":

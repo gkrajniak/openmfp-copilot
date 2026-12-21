@@ -1,0 +1,88 @@
+name: answer-eval
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: backend
+
+jobs:
+  answer-eval:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'answer-eval'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg19
+        env:
+          POSTGRES_USER: copilot
+          POSTGRES_PASSWORD: copilot
+          POSTGRES_DB: openmfp_copilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U copilot -d openmfp_copilot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      OPENMFP_COPILOT_DATABASE_URL: postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot
+      OPENMFP_COPILOT_GITHUB_TOKEN: ${{ github.token }}
+      OPENMFP_COPILOT_VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+      OPENMFP_COPILOT_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          working-directory: backend
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Create the tables
+        run: uv run alembic upgrade head
+
+      - name: Ingest the docs from GitHub
+        run: uv run python -m openmfp_copilot.ingest
+
+      - name: Answer eval
+        run: |
+          uv run python -m openmfp_copilot.evals.answers --flow-dir "$RUNNER_TEMP/answer-eval" --max-cost-usd 1 \
+            | tee "$RUNNER_TEMP/answer-eval.txt"
+
+      - name: Report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          report="$RUNNER_TEMP/answer-eval.txt"
+          [ -f "$report" ] || exit 0
+          body="$RUNNER_TEMP/answer-eval.md"
+          { echo '### Answer eval'; echo; echo '```'; cat "$report"; echo '```'; } > "$body"
+          cat "$body" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$PR_NUMBER" ]; then
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$body" \
+              --edit-last --create-if-none
+          fi
+
+      - name: Upload results and traces
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: answer-eval
+          path: ${{ runner.temp }}/answer-eval
+          if-no-files-found: ignore
