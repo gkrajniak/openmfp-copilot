@@ -1,0 +1,169 @@
+import argparse
+import asyncio
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+import httpx2
+from anthropic import AsyncAnthropic
+
+from pm_copilot.config import CLAUDE_MODELS, Settings, get_settings
+from pm_copilot.docs_keeper.review import DocsReviewer, DocumentReview
+from pm_copilot.docs_keeper.rewrite import DEFAULT_MAX_ROUNDS, DocsRewriter, RewriteResult
+from pm_copilot.docs_keeper.rules import REVIEW_RULES
+from pm_copilot.documents.chunking import split_markdown
+from pm_copilot.documents.ingestion import fetch_library_documents, source_title
+from pm_copilot.evals.cost import usage_cost_usd
+from pm_copilot.github.client import GitHubClient
+from pm_copilot.libraries.models import Library
+from pm_copilot.libraries.repository import KNOWN_LIBRARIES
+
+
+def find_library(key: str) -> Library:
+    for library in KNOWN_LIBRARIES:
+        if f"{library.organization}/{library.name}" == key:
+            return library
+    known = ", ".join(f"{library.organization}/{library.name}" for library in KNOWN_LIBRARIES)
+    raise SystemExit(f"Unknown library '{key}'. Known libraries: {known}")
+
+
+def review_cost(reviews: Sequence[DocumentReview]) -> float:
+    return sum(usage_cost_usd(review.model, review.usage, "5m") for review in reviews)
+
+
+def format_findings(review: DocumentReview) -> list[str]:
+    if not review.findings:
+        return ["No findings.", ""]
+    titles = {rule.number: rule.title for rule in REVIEW_RULES}
+    lines = []
+    for finding in sorted(review.findings, key=lambda finding: finding.rule):
+        lines += [
+            f"- **Rule {finding.rule} ({titles[finding.rule]})**, `{finding.section}`",
+            f"  - Problem: {finding.problem}",
+            f"  - Fix: {finding.suggestion}",
+        ]
+    return [*lines, ""]
+
+
+def format_report(library: Library, reviews: Sequence[DocumentReview]) -> str:
+    lines = [f"# Docs review: {library.organization}/{library.name}", ""]
+    for review in reviews:
+        lines += [f"## {review.title}", "", *format_findings(review)]
+    findings = sum(len(review.findings) for review in reviews)
+    lines.append(f"{len(reviews)} documents, {findings} findings, ${review_cost(reviews):.4f}")
+    return "\n".join(lines)
+
+
+def format_rewrite_report(
+    before: DocumentReview, result: RewriteResult, after: DocumentReview, output: Path
+) -> str:
+    check = result.check
+    cost = review_cost([before, after]) + sum(
+        usage_cost_usd(call.model, call.usage, "5m") for call in result.calls
+    )
+    lines = [
+        f"# Docs rewrite: {before.title}",
+        "",
+        f"Written to `{output}` after {result.rounds} rounds.",
+        "",
+        "## Fact check of the last round",
+        "",
+    ]
+    if check.passed:
+        lines += ["Passed: every fact kept, nothing invented.", ""]
+    else:
+        lines += [f"- Missing: {fact}" for fact in check.missing_facts]
+        lines += [f"- Invented: {detail}" for detail in check.invented_details]
+        lines.append("")
+    lines += ["## Findings on the rewrite", "", *format_findings(after)]
+    lines.append(
+        f"Findings: {len(before.findings)} before, {len(after.findings)} after; ${cost:.4f}"
+    )
+    return "\n".join(lines)
+
+
+def anthropic_client(settings: Settings) -> AsyncAnthropic:
+    if settings.anthropic_api_key is None:
+        raise SystemExit("Set PM_COPILOT_ANTHROPIC_API_KEY to use the docs keeper")
+    return AsyncAnthropic(api_key=settings.anthropic_api_key.get_secret_value())
+
+
+async def library_documents(settings: Settings, library: Library) -> dict[str, str]:
+    async with httpx2.AsyncClient() as http:
+        return await fetch_library_documents(GitHubClient(http, settings.github_token), library)
+
+
+async def review_library(settings: Settings, library: Library, model: str) -> str:
+    async with anthropic_client(settings) as client:
+        documents = await library_documents(settings, library)
+        reviewer = DocsReviewer(client, model)
+        reviews = []
+        for source_path, markdown in documents.items():
+            title = source_title(library, source_path)
+            reviews.append(await reviewer.review(title, split_markdown(markdown, title)))
+    return format_report(library, reviews)
+
+
+async def rewrite_document(
+    settings: Settings,
+    library: Library,
+    source_path: str,
+    output: Path,
+    model: str,
+    max_rounds: int,
+) -> tuple[str, str]:
+    async with anthropic_client(settings) as client:
+        documents = await library_documents(settings, library)
+        if source_path not in documents:
+            raise SystemExit(f"No '{source_path}' in {library.organization}/{library.name}")
+        original = documents[source_path]
+        title = source_title(library, source_path)
+        reviewer = DocsReviewer(client, model)
+        before = await reviewer.review(title, split_markdown(original, title))
+        result = await DocsRewriter(client, model, max_rounds).rewrite(
+            title, original, before.findings
+        )
+        after = await reviewer.review(title, split_markdown(result.markdown, title))
+    return result.markdown, format_rewrite_report(before, result, after, output)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m pm_copilot.docs_keeper",
+        description="Review and rewrite documentation against the copilot-ready rules.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    review = commands.add_parser(
+        "review", help="review the README and docs/ files of one library; changes nothing"
+    )
+    review.add_argument("library", help="organization/name, for example openmfp/portal-ui-lib")
+    review.add_argument("--model", choices=CLAUDE_MODELS, default=None)
+    rewrite = commands.add_parser(
+        "rewrite", help="rewrite one document, check that it keeps every fact, write it to a file"
+    )
+    rewrite.add_argument("library", help="organization/name, for example openmfp/portal-ui-lib")
+    rewrite.add_argument("source", help="README or a docs/ path such as docs/guide.md")
+    rewrite.add_argument("--out", type=Path, required=True, help="file to write the rewrite to")
+    rewrite.add_argument("--model", choices=CLAUDE_MODELS, default=None)
+    rewrite.add_argument("--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    settings = get_settings()
+    library = find_library(args.library)
+    model = args.model or settings.anthropic_model
+    if args.command == "review":
+        report = asyncio.run(review_library(settings, library, model))
+    else:
+        markdown, report = asyncio.run(
+            rewrite_document(settings, library, args.source, args.out, model, args.max_rounds)
+        )
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(markdown)
+    sys.stdout.write(report + "\n")
+
+
+if __name__ == "__main__":
+    main()
