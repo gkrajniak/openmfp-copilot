@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from anthropic import AsyncAnthropic
 from anthropic.types import Usage
+from anthropic.types.beta import BetaUsage
 from pydantic import BaseModel, Field
 
 from pm_copilot.docs_keeper.rules import REVIEW_RULES, DocsRule, format_rules
@@ -56,7 +57,7 @@ class DocumentReview:
     usage: dict[str, int]
 
 
-def usage_counts(usage: Usage) -> dict[str, int]:
+def usage_counts(usage: Usage | BetaUsage) -> dict[str, int]:
     return {
         "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens,

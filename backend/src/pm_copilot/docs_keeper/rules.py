@@ -52,7 +52,9 @@ KEEP_EVERY_FACT = DocsRule(
     6,
     "Keep every fact",
     "A rewrite keeps every fact of the original, such as commands, configuration keys, values, "
-    "versions, file paths, links, requirements and warnings, and invents nothing.",
+    "versions, file paths, links, requirements and warnings, and invents nothing. The only "
+    "facts it changes are the ones the source code contradicts, and it states what the code "
+    "says instead.",
 )
 
 REWRITE_RULES: tuple[DocsRule, ...] = (*REVIEW_RULES, KEEP_EVERY_FACT)

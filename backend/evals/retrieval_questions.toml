@@ -1,8 +1,8 @@
 [[questions]]
 question = "Which environment variables configure the identity provider for the portal server?"
 expected = [
-  "openmfp/portal-server-lib > Getting started > Set up an environment > Environment properties",
-  "openmfp/portal-server-lib > Getting started > Set up an environment > Environment properties > Full configuration (with authentication)",
+  "openmfp/portal-server-lib > Getting started with portal-server-lib > Set up a portal server with portal-server-lib > Step 3 of setting up the portal server: configure environment variables for portal-server-lib > Optional authentication environment variables for portal-server-lib",
+  "openmfp/portal-server-lib > Getting started with portal-server-lib > Set up a portal server with portal-server-lib > Step 3 of setting up the portal server: configure environment variables for portal-server-lib > Example .env file for the portal server with authentication enabled",
 ]
 kind = "docs"
 facts = [
@@ -16,7 +16,7 @@ facts = [
 [[questions]]
 question = "How do I bootstrap an Angular app with the OpenMFP PortalComponent?"
 expected = [
-  "openmfp/portal-ui-lib > Portal UI Library > Import the Portal providers and Bootstrap the app with PortalComponent",
+  "openmfp/portal-ui-lib > Portal UI Library > Set up an Angular portal with portal-ui-lib > Step 3 of setting up the portal: register providePortal and bootstrap PortalComponent in main.ts",
 ]
 kind = "docs"
 facts = [
@@ -29,7 +29,7 @@ facts = [
 [[questions]]
 question = "How do I proxy REST calls from the Angular portal to the backend?"
 expected = [
-  "openmfp/portal-ui-lib > Portal UI Library > Update index html file of the project > Configure Proxy for Backend REST Calls",
+  "openmfp/portal-ui-lib > Portal UI Library > Set up an Angular portal with portal-ui-lib > Step 6 of setting up the portal: configure the proxy for /rest calls to portal-server-lib",
 ]
 kind = "docs"
 facts = [
@@ -41,7 +41,7 @@ facts = [
 [[questions]]
 question = "Which port should I start the portal UI on?"
 expected = [
-  "openmfp/portal-ui-lib > Portal UI Library > Update index html file of the project > Start your Project",
+  "openmfp/portal-ui-lib > Portal UI Library > Set up an Angular portal with portal-ui-lib > Step 7 of setting up the portal: run the portal UI locally with portal-server-lib",
 ]
 kind = "docs"
 facts = [
@@ -125,8 +125,8 @@ facts = [
 [[questions]]
 question = "How do I import the portal server module into a NestJS app?"
 expected = [
-  "openmfp/portal-server-lib > Getting started > Consuming the library",
-  "openmfp/portal-server-lib > Getting started > Consuming the library > Import the module",
+  "openmfp/portal-server-lib > Getting started with portal-server-lib > Set up a portal server with portal-server-lib > Step 5 of setting up the portal server: start the server and check the portal context at /rest/config",
+  "openmfp/portal-server-lib > Getting started with portal-server-lib > Set up a portal server with portal-server-lib > Step 4 of setting up the portal server: import PortalModule from portal-server-lib into your bootstrap code",
 ]
 kind = "docs"
 facts = [
@@ -138,7 +138,7 @@ facts = [
 [[questions]]
 question = "Which Node.js version does the OpenMFP portal-ui-lib require?"
 expected = [
-  "openmfp/portal-ui-lib > Portal UI Library > Requirements",
+  "openmfp/portal-ui-lib > Portal UI Library > Node.js and npm requirements for portal-ui-lib",
 ]
 kind = "partial"
 facts = [
@@ -149,7 +149,7 @@ facts = [
 [[questions]]
 question = "How do I develop a micro frontend locally against a running portal?"
 expected = [
-  "openmfp/portal-ui-lib > Portal UI Library > Local Extension Development",
+  "openmfp/portal-ui-lib > Portal UI Library > Local extension development with portal-ui-lib: set up a local instance of your application",
   "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > Develop a micro frontend locally against a running portal: step by step",
   "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > How the portal uses your local content-configuration.json",
   "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > Where your local frontend appears and where it is loaded from",
@@ -190,8 +190,8 @@ facts = [
 [[questions]]
 question = "Users should log in through our company's OIDC provider. What do I have to set on the backend?"
 expected = [
-  "openmfp/portal-server-lib > Getting started > Set up an environment > Environment properties",
-  "openmfp/portal-server-lib > Getting started > Set up an environment > Environment properties > Full configuration (with authentication)",
+  "openmfp/portal-server-lib > Getting started with portal-server-lib > Set up a portal server with portal-server-lib > Step 3 of setting up the portal server: configure environment variables for portal-server-lib > Optional authentication environment variables for portal-server-lib",
+  "openmfp/portal-server-lib > Getting started with portal-server-lib > Set up a portal server with portal-server-lib > Step 3 of setting up the portal server: configure environment variables for portal-server-lib > Example .env file for the portal server with authentication enabled",
 ]
 kind = "paraphrase"
 facts = [
@@ -204,7 +204,7 @@ facts = [
 [[questions]]
 question = "My new Angular shell shows a blank page; what do I need in index.html?"
 expected = [
-  "openmfp/portal-ui-lib > Portal UI Library > Update index html file of the project",
+  "openmfp/portal-ui-lib > Portal UI Library > Set up an Angular portal with portal-ui-lib > Step 4 of setting up the portal: add the Luigi script, styles and app-portal tag to index.html",
 ]
 kind = "docs"
 facts = [
@@ -216,7 +216,7 @@ facts = [
 [[questions]]
 question = "Where do the Luigi files come from in my build output?"
 expected = [
-  "openmfp/portal-ui-lib > Portal UI Library > Getting Started > Angular Configuration",
+  "openmfp/portal-ui-lib > Portal UI Library > Set up an Angular portal with portal-ui-lib > Step 2 of setting up the portal: copy the Luigi core and portal-ui-lib assets in angular.json",
 ]
 kind = "docs"
 facts = [
@@ -263,7 +263,7 @@ facts = [
 [[questions]]
 question = "Do the OpenMFP and Platform Mesh portal UI libraries need different Node versions?"
 expected = [
-  "openmfp/portal-ui-lib > Portal UI Library > Requirements",
+  "openmfp/portal-ui-lib > Portal UI Library > Node.js and npm requirements for portal-ui-lib",
   "platform-mesh/portal-ui-lib > Portal UI Library > Requirements",
 ]
 kind = "partial"
@@ -276,7 +276,7 @@ facts = [
 question = "How do I build both server libraries?"
 expected = [
   "platform-mesh/portal-server-lib > Portal Server Library > Build",
-  "openmfp/portal-server-lib > Portal server library",
+  "openmfp/portal-server-lib > Portal server library (portal-server-lib)",
 ]
 kind = "docs"
 facts = [
@@ -287,7 +287,7 @@ facts = [
 [[questions]]
 question = "Where does the frontend send /rest requests during development, and how do I change the target?"
 expected = [
-  "openmfp/portal-ui-lib > Portal UI Library > Update index html file of the project > Configure Proxy for Backend REST Calls",
+  "openmfp/portal-ui-lib > Portal UI Library > Set up an Angular portal with portal-ui-lib > Step 6 of setting up the portal: configure the proxy for /rest calls to portal-server-lib",
 ]
 kind = "paraphrase"
 facts = [
@@ -311,7 +311,7 @@ facts = [
 question = "What license are these projects under?"
 expected = [
   "openmfp/portal > OpenMFP Portal > Licensing",
-  "openmfp/portal-ui-lib > Portal UI Library > Licensing",
+  "openmfp/portal-ui-lib > Portal UI Library > Licensing of openMFP portal-ui-lib",
 ]
 kind = "partial"
 facts = [
