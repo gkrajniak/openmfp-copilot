@@ -40,7 +40,7 @@ frontend/                    React + TypeScript app (Vite, Tailwind CSS), manage
 compose.yaml                 local PostgreSQL with pgvector
 compose.langfuse.yaml        local Langfuse for traces of the LLM calls
 scripts/                     langfuse-secrets.sh generates the Langfuse secrets
-.github/workflows/           CI for backend and frontend
+.github/workflows/           CI for backend, frontend and the retrieval eval
 ```
 
 ## Requirements
@@ -205,7 +205,7 @@ cd backend
 uv run python -m openmfp_copilot.evals.retrieval
 ```
 
-It exits with 1 when a label no longer matches any stored chunk, for example after a README heading was renamed.
+It exits with 1 when a question's expected chunks are not all within the top `OPENMFP_COPILOT_RAG_TOP_K` (the number of chunks the agent gets), including when a label no longer matches any stored chunk, for example after a README heading was renamed. Ranks can move by one between runs: the embeddings of the same text differ slightly from call to call, and some chunks are within 0.001 of each other.
 
 ### Answer eval
 
@@ -240,7 +240,7 @@ First comparison (2026-12-20, 26 questions, 1 repetition, effort `low`, judged b
 | `v2` | `claude-opus-5-5` | 0.99 ± 0.02 | 0.85 ± 0.14 | 1.00 | 7.3 s | $0.036 |
 | `v3` | `claude-fable-5-2` | 0.99 ± 0.02 | 0.88 ± 0.13 | 1.00 | 6.3 s | $0.069 |
 
-Haiku missed a fact in three answers (q04, q11, q13), the others only in q13, whose answer sits in a docs fragment that ranks low. No model contradicted the docs. Most "invented" details were correct but not in the retrieved docs, such as "restart `ng serve` after changing the proxy config" or the library's `libs/portal-ui-lib` path; the larger models add more of them. The four runs cost $4.55: $3.20 for the agents, $1.35 for the judge. With one repetition the differences are within the confidence intervals, and the judge is the same model as `v1`, so it may favor Sonnet's answers.
+Haiku missed a fact in three answers (q04, q11, q13), the others only in q13, whose answer sat in a docs fragment that ranked low. That doc was rewritten as one step-by-step guide ([openmfp/portal-ui-lib#837](https://github.com/openmfp/portal-ui-lib/pull/837)): q13's chunks now rank 7, 1, 13 and 5 instead of 3, 14, 18 and 7, and in a q13 rerun all four models covered all its facts. No model contradicted the docs. Most "invented" details were correct but not in the retrieved docs, such as "restart `ng serve` after changing the proxy config" or the library's `libs/portal-ui-lib` path; the larger models add more of them. The four runs cost $4.55: $3.20 for the agents, $1.35 for the judge. With one repetition the differences are within the confidence intervals, and the judge is the same model as `v1`, so it may favor Sonnet's answers.
 
 ## MCP server
 
@@ -338,6 +338,8 @@ Answer eval runs are not traced yet. Compared to the official file, it pins Lang
 ### CI
 
 GitHub Actions runs `.github/workflows/backend.yml` (ruff, mypy, pytest with a pgvector PostgreSQL service) on changes under `backend/`, and `.github/workflows/frontend.yml` (Vitest, oxlint, build) on changes under `frontend/`.
+
+`.github/workflows/retrieval-eval.yml` runs the retrieval eval on pull requests that change search, chunking, ingestion, the library list, the database schema, the settings or the labeled questions, and on demand ("Run workflow"). It ingests every library from GitHub into an empty database and then runs the eval, so it also tests chunker and ingestion changes; the run summary shows the report. It needs the repository secret `VOYAGE_API_KEY`; GitHub's built-in token covers the GitHub API. One run embeds about 117k tokens (about $0.007 with voyage-4) and took about 75 seconds locally. Because it reads the docs as they are on GitHub, a renamed heading upstream can fail a pull request that did not cause it: update the label in `backend/evals/retrieval_questions.toml`.
 
 ## License
 

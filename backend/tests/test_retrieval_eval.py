@@ -5,7 +5,9 @@ from openmfp_copilot.evals.retrieval import (
     DEFAULT_QUESTIONS,
     CaseResult,
     EvalCase,
+    beyond_top_k,
     covered,
+    format_gate,
     format_report,
     load_cases,
     rank_expected,
@@ -65,6 +67,28 @@ def test_smallest_complete_k_is_none_when_a_label_is_missing() -> None:
     ]
 
     assert smallest_complete_k(results) is None
+
+
+def test_questions_complete_only_beyond_top_k_fail_the_gate() -> None:
+    results = [rank_expected(GENERIC_UI, RANKING), rank_expected(LICENSE, RANKING)]
+
+    assert beyond_top_k(results, 4) == []
+    assert [result.case for result in beyond_top_k(results, 3)] == [GENERIC_UI]
+
+
+def test_questions_with_a_missing_label_fail_the_gate() -> None:
+    stale = rank_expected(EvalCase("Stale?", ("mesh/ui > Removed section",)), RANKING)
+
+    assert beyond_top_k([stale], 100) == [stale]
+
+
+def test_gate_names_the_failing_questions_and_top_k() -> None:
+    results = [rank_expected(GENERIC_UI, RANKING), rank_expected(LICENSE, RANKING)]
+
+    assert format_gate(results, 4) == "Every question is complete within rag_top_k = 4."
+    assert format_gate(results, 3) == (
+        "1 question(s) not complete within rag_top_k = 3:\n  - What is the generic UI feature?"
+    )
 
 
 def test_report_lists_ranks_and_coverage() -> None:
