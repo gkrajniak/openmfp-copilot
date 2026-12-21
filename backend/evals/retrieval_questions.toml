@@ -150,9 +150,9 @@ facts = [
 question = "How do I develop a micro frontend locally against a running portal?"
 expected = [
   "openmfp/portal-ui-lib > Portal UI Library > Local Extension Development",
-  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development > Consuming Local Content Configuration",
-  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development > Consuming Local Content Configuration > Development Mode Active",
-  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development > Consuming Local Content Configuration > Defining and Providing your Content Configuration",
+  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > Develop a micro frontend locally against a running portal: step by step",
+  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > How the portal uses your local content-configuration.json",
+  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > Where your local frontend appears and where it is loaded from",
 ]
 kind = "docs"
 facts = [

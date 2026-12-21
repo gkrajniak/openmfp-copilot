@@ -1,0 +1,76 @@
+name: retrieval-eval
+
+on:
+  pull_request:
+    paths:
+      - "backend/src/openmfp_copilot/documents/**"
+      - "backend/src/openmfp_copilot/github/**"
+      - "backend/src/openmfp_copilot/libraries/**"
+      - "backend/src/openmfp_copilot/db/**"
+      - "backend/src/openmfp_copilot/ingest.py"
+      - "backend/src/openmfp_copilot/config.py"
+      - "backend/src/openmfp_copilot/evals/retrieval.py"
+      - "backend/evals/retrieval_questions.toml"
+      - "backend/migrations/**"
+      - ".github/workflows/retrieval-eval.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: backend
+
+jobs:
+  retrieval-eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg19
+        env:
+          POSTGRES_USER: copilot
+          POSTGRES_PASSWORD: copilot
+          POSTGRES_DB: openmfp_copilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U copilot -d openmfp_copilot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      OPENMFP_COPILOT_DATABASE_URL: postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot
+      OPENMFP_COPILOT_GITHUB_TOKEN: ${{ github.token }}
+      OPENMFP_COPILOT_VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          working-directory: backend
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Create the tables
+        run: uv run alembic upgrade head
+
+      - name: Ingest the docs from GitHub
+        run: uv run python -m openmfp_copilot.ingest
+
+      - name: Retrieval eval
+        run: uv run python -m openmfp_copilot.evals.retrieval | tee "$RUNNER_TEMP/retrieval-eval.txt"
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/retrieval-eval.txt" ]; then
+            { echo '```'; cat "$RUNNER_TEMP/retrieval-eval.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi

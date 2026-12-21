@@ -60,6 +60,21 @@ def covered(results: Sequence[CaseResult], k: int) -> int:
     )
 
 
+def beyond_top_k(results: Sequence[CaseResult], top_k: int) -> list[CaseResult]:
+    return [
+        result for result in results if result.complete_at is None or result.complete_at > top_k
+    ]
+
+
+def format_gate(results: Sequence[CaseResult], top_k: int) -> str:
+    failing = beyond_top_k(results, top_k)
+    if not failing:
+        return f"Every question is complete within rag_top_k = {top_k}."
+    lines = [f"{len(failing)} question(s) not complete within rag_top_k = {top_k}:"]
+    lines.extend(f"  - {result.case.question}" for result in failing)
+    return "\n".join(lines)
+
+
 def smallest_complete_k(results: Sequence[CaseResult]) -> int | None:
     complete = [result.complete_at for result in results]
     if not complete or any(rank is None for rank in complete):
@@ -113,9 +128,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    results = asyncio.run(evaluate(get_settings(), load_cases(args.questions)))
+    settings = get_settings()
+    results = asyncio.run(evaluate(settings, load_cases(args.questions)))
     print(format_report(results))
-    sys.exit(1 if any(result.missing for result in results) else 0)
+    print(format_gate(results, settings.rag_top_k))
+    sys.exit(1 if beyond_top_k(results, settings.rag_top_k) else 0)
 
 
 if __name__ == "__main__":
