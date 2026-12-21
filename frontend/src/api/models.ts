@@ -22,7 +22,7 @@ interface ModelsResponse {
   }[]
 }
 
-export const SELECTED_MODEL_KEY = 'openmfp-copilot.model'
+export const SELECTED_MODEL_KEY = 'pm-copilot.model'
 
 export async function fetchModels(signal?: AbortSignal): Promise<ModelCatalog> {
   const response = await fetch(`${API_BASE_URL}/agent/models`, { signal })

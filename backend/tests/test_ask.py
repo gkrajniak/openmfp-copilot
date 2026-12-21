@@ -9,12 +9,12 @@ from anthropic.types.beta import BetaToolUseBlock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from openmfp_copilot.api.dependencies import get_anthropic_client
-from openmfp_copilot.ask.conversation import REWRITE_SYSTEM_PROMPT
-from openmfp_copilot.ask.models import Answer, StandaloneQuestion
-from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS
-from openmfp_copilot.config import Settings
-from openmfp_copilot.libraries.models import Organization
+from pm_copilot.api.dependencies import get_anthropic_client
+from pm_copilot.ask.conversation import REWRITE_SYSTEM_PROMPT
+from pm_copilot.ask.models import Answer, StandaloneQuestion
+from pm_copilot.ask.service import MAX_TOOL_ROUNDS
+from pm_copilot.config import Settings
+from pm_copilot.libraries.models import Organization
 from tests.fakes import (
     STANDALONE_QUESTION,
     FakeClient,

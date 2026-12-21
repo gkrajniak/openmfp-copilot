@@ -1,5 +1,5 @@
 [project]
-name = "openmfp-copilot"
+name = "pm-copilot"
 version = "0.1.0"
 description = "AI copilot backend for OpenMFP and Platform Mesh libraries"
 authors = [
@@ -40,7 +40,7 @@ dev = [
 ]
 
 [tool.fastapi]
-entrypoint = "openmfp_copilot.main:app"
+entrypoint = "pm_copilot.main:app"
 
 [tool.ruff]
 line-length = 100

@@ -1,15 +1,15 @@
 import pytest
 from sqlalchemy import select
 
-from openmfp_copilot.db.session import SessionFactory
-from openmfp_copilot.documents.models import EMBEDDING_DIMENSIONS, DocumentChunk, DocumentSource
-from openmfp_copilot.documents.repository import (
+from pm_copilot.db.session import SessionFactory
+from pm_copilot.documents.models import EMBEDDING_DIMENSIONS, DocumentChunk, DocumentSource
+from pm_copilot.documents.repository import (
     DocumentChunkRepository,
     EmbeddedChunk,
     SourceFingerprint,
     SourceKey,
 )
-from openmfp_copilot.libraries.models import Organization
+from pm_copilot.libraries.models import Organization
 
 pytestmark = pytest.mark.anyio
 

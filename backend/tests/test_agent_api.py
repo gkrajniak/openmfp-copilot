@@ -8,8 +8,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from openmfp_copilot.agent.catalog import MODEL_CATALOG
-from openmfp_copilot.agent.graph import (
+from pm_copilot.agent.catalog import MODEL_CATALOG
+from pm_copilot.agent.graph import (
     AgentAnswer,
     AgentEvent,
     AgentSources,
@@ -18,12 +18,12 @@ from openmfp_copilot.agent.graph import (
     ConversationNotFoundError,
     CopilotAgent,
 )
-from openmfp_copilot.agent.retriever import to_document
-from openmfp_copilot.api.dependencies import get_copilot_agent
-from openmfp_copilot.ask.models import TextDelta
-from openmfp_copilot.ask.service import AnswerUnavailableError
-from openmfp_copilot.config import CLAUDE_MODELS, ClaudeModel, Settings, get_settings
-from openmfp_copilot.libraries.models import Organization
+from pm_copilot.agent.retriever import to_document
+from pm_copilot.api.dependencies import get_copilot_agent
+from pm_copilot.ask.models import TextDelta
+from pm_copilot.ask.service import AnswerUnavailableError
+from pm_copilot.config import CLAUDE_MODELS, ClaudeModel, Settings, get_settings
+from pm_copilot.libraries.models import Organization
 from tests.fakes import chunk_match, parse_events
 
 BUILD = chunk_match(

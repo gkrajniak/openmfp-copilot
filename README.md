@@ -1,6 +1,6 @@
-# OpenMFP Copilot
+# Platform Mesh Copilot
 
-An AI copilot that answers developer questions about the [OpenMFP](https://github.com/openmfp) and [Platform Mesh](https://github.com/platform-mesh) libraries and portal apps, grounded in their documentation.
+An AI copilot (formerly OpenMFP Copilot) that answers developer questions about the [Platform Mesh](https://github.com/platform-mesh) and [OpenMFP](https://github.com/openmfp) libraries and portal apps, grounded in their documentation.
 
 - **Question answering with RAG**: the READMEs and `docs/` files of the covered repositories are split into chunks, embedded with [Voyage AI](https://www.voyageai.com) and stored in PostgreSQL with [pgvector](https://github.com/pgvector/pgvector). Each question gets the closest chunks as context, and Claude can search again or read a whole README with tools.
 - **Web UI**: a React chat that streams each answer from the LangGraph agent as markdown, shows the tool calls and lists the sources. The agent keeps the conversation on the server, so follow-up questions are answered in its context; "New conversation" starts a new thread. A dropdown next to Ask picks the Claude model for the next question (with its price; the browser remembers the choice), and each answer names the model that wrote it.
@@ -27,7 +27,7 @@ question       embed question → 14 closest chunks → Claude (Haiku 5.5)
 
 ```
 backend/                     Python 3.14 package (FastAPI), managed with uv
-  src/openmfp_copilot/
+  src/pm_copilot/
     api/                     HTTP endpoints
     ask/                     /ask: Anthropic SDK tool loop, streaming
     agent/                   /agent/ask: LangChain retriever + LangGraph agent
@@ -65,7 +65,7 @@ cd backend
 uv sync
 cp .env.example .env                              # set the two API keys and the Langfuse key pair
 uv run alembic upgrade head                       # create the tables
-uv run python -m openmfp_copilot.ingest           # embed and store the READMEs and docs/ files
+uv run python -m pm_copilot.ingest                # embed and store the READMEs and docs/ files
 uv run fastapi dev                                # http://localhost:8000, API docs at /docs
 
 # 3. Frontend, in a second terminal
@@ -80,26 +80,26 @@ The backend does not start without the Langfuse key pair, so every answer is tra
 
 ## Configuration
 
-The backend reads environment variables with the prefix `OPENMFP_COPILOT_`, or the same names from `backend/.env` (see `backend/.env.example`). Settings are read at startup, so restart the backend after changing them.
+The backend reads environment variables with the prefix `PM_COPILOT_`, or the same names from `backend/.env` (see `backend/.env.example`). Settings are read at startup, so restart the backend after changing them.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OPENMFP_COPILOT_ANTHROPIC_API_KEY` | none | Claude API key; falls back to `ANTHROPIC_API_KEY` |
-| `OPENMFP_COPILOT_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Default Claude model; one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2` |
-| `OPENMFP_COPILOT_ANTHROPIC_EFFORT` | `low` | Effort: `low`, `medium`, `high`, `xhigh` or `max` |
-| `OPENMFP_COPILOT_PROMPT_CACHE_TTL` | `5m` | How long the agent's prompt cache lives after its last use: `5m` or `1h` |
-| `OPENMFP_COPILOT_VOYAGE_API_KEY` | none | Voyage AI API key; falls back to `VOYAGE_API_KEY` |
-| `OPENMFP_COPILOT_VOYAGE_MODEL` | `voyage-4` | Embedding model (1024 dimensions) |
-| `OPENMFP_COPILOT_RAG_TOP_K` | `14` | Chunks retrieved per question and per `search_docs` call |
-| `OPENMFP_COPILOT_CONVERSATION_TOKEN_BUDGET` | `20000` | Input tokens for system prompt, tools, history and question in `/ask`, above which the oldest exchanges are dropped; in `/agent/ask`, the size of a thread above which its older messages are summarized |
-| `OPENMFP_COPILOT_GITHUB_TOKEN` | none | GitHub token for ingest, `get_readme` and `get_document`; without it GitHub allows 60 requests per hour, with it 5,000. A fine-grained token with read-only access to public repositories is enough |
-| `OPENMFP_COPILOT_LANGFUSE_PUBLIC_KEY` | none | Langfuse public key (`pk-lf-...`) from the project's API keys; required |
-| `OPENMFP_COPILOT_LANGFUSE_SECRET_KEY` | none | Langfuse secret key (`sk-lf-...`) of the same key pair; required |
-| `OPENMFP_COPILOT_LANGFUSE_BASE_URL` | `http://localhost:3000` | Langfuse instance the traces are sent to |
-| `OPENMFP_COPILOT_DATABASE_URL` | `postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot` | PostgreSQL connection |
-| `OPENMFP_COPILOT_CORS_ORIGINS` | `["http://localhost:5173"]` | Browser origins allowed to call the API |
-| `OPENMFP_COPILOT_ENVIRONMENT` | `local` | `local`, `test` or `production` |
-| `OPENMFP_COPILOT_APP_NAME` | `OpenMFP Copilot` | Name shown in the API docs and `/health` |
+| `PM_COPILOT_ANTHROPIC_API_KEY` | none | Claude API key; falls back to `ANTHROPIC_API_KEY` |
+| `PM_COPILOT_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Default Claude model; one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2` |
+| `PM_COPILOT_ANTHROPIC_EFFORT` | `low` | Effort: `low`, `medium`, `high`, `xhigh` or `max` |
+| `PM_COPILOT_PROMPT_CACHE_TTL` | `5m` | How long the agent's prompt cache lives after its last use: `5m` or `1h` |
+| `PM_COPILOT_VOYAGE_API_KEY` | none | Voyage AI API key; falls back to `VOYAGE_API_KEY` |
+| `PM_COPILOT_VOYAGE_MODEL` | `voyage-4` | Embedding model (1024 dimensions) |
+| `PM_COPILOT_RAG_TOP_K` | `14` | Chunks retrieved per question and per `search_docs` call |
+| `PM_COPILOT_CONVERSATION_TOKEN_BUDGET` | `20000` | Input tokens for system prompt, tools, history and question in `/ask`, above which the oldest exchanges are dropped; in `/agent/ask`, the size of a thread above which its older messages are summarized |
+| `PM_COPILOT_GITHUB_TOKEN` | none | GitHub token for ingest, `get_readme` and `get_document`; without it GitHub allows 60 requests per hour, with it 5,000. A fine-grained token with read-only access to public repositories is enough |
+| `PM_COPILOT_LANGFUSE_PUBLIC_KEY` | none | Langfuse public key (`pk-lf-...`) from the project's API keys; required |
+| `PM_COPILOT_LANGFUSE_SECRET_KEY` | none | Langfuse secret key (`sk-lf-...`) of the same key pair; required |
+| `PM_COPILOT_LANGFUSE_BASE_URL` | `http://localhost:3000` | Langfuse instance the traces are sent to |
+| `PM_COPILOT_DATABASE_URL` | `postgresql+asyncpg://copilot:copilot@localhost:5432/pm_copilot` | PostgreSQL connection |
+| `PM_COPILOT_CORS_ORIGINS` | `["http://localhost:5173"]` | Browser origins allowed to call the API |
+| `PM_COPILOT_ENVIRONMENT` | `local` | `local`, `test` or `production` |
+| `PM_COPILOT_APP_NAME` | `Platform Mesh Copilot` | Name shown in the API docs and `/health` |
 
 The frontend calls the backend at `http://localhost:8000`; set `VITE_API_BASE_URL` to change it.
 
@@ -122,7 +122,7 @@ Interactive docs: http://localhost:8000/docs
 | `GET /agent/models` | The models a question may choose, with name and price per million input/output tokens, and the default: `{"default", "models": [{"id", "name", "input_usd_per_mtok", "output_usd_per_mtok"}]}` |
 | `POST /mcp` | MCP server over Streamable HTTP, see [MCP server](#mcp-server) |
 
-All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`. `/agent/ask` and `/agent/ask/stream` keep the conversation on the server instead: send the `thread_id` of an earlier answer to continue it, or leave it out to start a new one (404, or an `error` event when streaming, for an unknown `thread_id`). They also take an optional `"model"` for that one answer, one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2` (422 for any other); without it the agent uses `OPENMFP_COPILOT_ANTHROPIC_MODEL`. Each model has its own prompt cache, so the first answer after a switch writes the conversation to the cache again.
+All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`. `/agent/ask` and `/agent/ask/stream` keep the conversation on the server instead: send the `thread_id` of an earlier answer to continue it, or leave it out to start a new one (404, or an `error` event when streaming, for an unknown `thread_id`). They also take an optional `"model"` for that one answer, one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2` (422 for any other); without it the agent uses `PM_COPILOT_ANTHROPIC_MODEL`. Each model has its own prompt cache, so the first answer after a switch writes the conversation to the cache again.
 
 ```bash
 curl -s localhost:8000/ask -H 'content-type: application/json' \
@@ -159,7 +159,7 @@ With a history, the backend first counts the tokens of the system prompt, tools,
 
 In a 3-turn conversation (`claude-haiku-5-5`), the second tool round of turn 1 read 2,736 of its 5,692 tokens from the cache, every later answer read the tools and system prompt, and turn 3 also read the first exchange. The answer calls cost 85% of the uncached input price: the retrieved chunks are new in every turn and are saved without being reused when no tool round follows. The follow-up rewrite is not cached, because its prompt changes from the start every time.
 
-`/agent/ask` and `/agent/ask/stream` cache the same way with LangChain's `AnthropicPromptCachingMiddleware`: it marks the end of the system prompt and the last tool definition, and turns on automatic caching for the whole request, so every model call reuses the conversation up to its previous call. Measured in Langfuse (`claude-haiku-5-5`, two conversations): after two `get_readme` results, the second model call read 4,009 of its 8,330 tokens from the cache; the follow-up question read the earlier 8,328 of its 12,168 tokens; a new conversation read 1,527 tokens of system prompt and tools. The first call of a conversation pays the 1.25× write and costs 25% more than without caching; over the four calls the input cost 30% less. The cache lives 5 minutes after its last use, and every read restarts that time. Set `OPENMFP_COPILOT_PROMPT_CACHE_TTL=1h` when users usually ask their follow-up later than that: a 1-hour cache write costs 2× the input price instead of 1.25×, and reads cost 0.1× either way, so it pays off only when most follow-ups come between 5 and 60 minutes after the previous answer. Langfuse shows the time between the traces of a session.
+`/agent/ask` and `/agent/ask/stream` cache the same way with LangChain's `AnthropicPromptCachingMiddleware`: it marks the end of the system prompt and the last tool definition, and turns on automatic caching for the whole request, so every model call reuses the conversation up to its previous call. Measured in Langfuse (`claude-haiku-5-5`, two conversations): after two `get_readme` results, the second model call read 4,009 of its 8,330 tokens from the cache; the follow-up question read the earlier 8,328 of its 12,168 tokens; a new conversation read 1,527 tokens of system prompt and tools. The first call of a conversation pays the 1.25× write and costs 25% more than without caching; over the four calls the input cost 30% less. The cache lives 5 minutes after its last use, and every read restarts that time. Set `PM_COPILOT_PROMPT_CACHE_TTL=1h` when users usually ask their follow-up later than that: a 1-hour cache write costs 2× the input price instead of 1.25×, and reads cost 0.1× either way, so it pays off only when most follow-ups come between 5 and 60 minutes after the previous answer. Langfuse shows the time between the traces of a session.
 
 `/ask/stream` and `/agent/ask/stream` send these events:
 
@@ -186,12 +186,12 @@ Summarizing edits the thread, and that matters for Claude's thinking blocks. The
 
 `ingest` fetches the README of every covered library and every `.md` file under the `docs/` folder of the library's directory (so `libs/portal-ui-lib/docs/` belongs to `platform-mesh/portal-ui-lib` and the root `docs/` of `platform-mesh/ui` to the `ui` workspace). Each file is one source: it is split by headings, embedded with Voyage and stored. The chunks of a `docs/` file start with the file in their heading path, for example `openmfp/portal-ui-lib > docs/readme-luigi-context.md > Luigi Context`; README chunks keep `openmfp/portal-ui-lib > …`. A file whose content (SHA-256) and embedding model did not change since the last run is skipped, and a file that is gone from GitHub is removed. All files of a library are downloaded before anything is stored, so a failed download changes nothing.
 
-An ingest makes one request per README, one file list per library and one request per `docs/` file, about 50 in all: without `OPENMFP_COPILOT_GITHUB_TOKEN`, GitHub's limit of 60 requests per hour allows about one run per hour.
+An ingest makes one request per README, one file list per library and one request per `docs/` file, about 50 in all: without `PM_COPILOT_GITHUB_TOKEN`, GitHub's limit of 60 requests per hour allows about one run per hour.
 
 ```bash
 cd backend
-uv run python -m openmfp_copilot.ingest           # only new or changed files
-uv run python -m openmfp_copilot.ingest --force   # re-ingest everything, e.g. after changing the chunker
+uv run python -m pm_copilot.ingest                # only new or changed files
+uv run python -m pm_copilot.ingest --force        # re-ingest everything, e.g. after changing the chunker
 ```
 
 It exits with 1 if a library failed; the others are still ingested.
@@ -202,10 +202,10 @@ It exits with 1 if a library failed; the others are still ingested.
 
 ```bash
 cd backend
-uv run python -m openmfp_copilot.evals.retrieval
+uv run python -m pm_copilot.evals.retrieval
 ```
 
-It exits with 1 when a question's expected chunks are not all within the top `OPENMFP_COPILOT_RAG_TOP_K` (the number of chunks the agent gets), including when a label no longer matches any stored chunk, for example after a README heading was renamed. Ranks can move by one between runs: the embeddings of the same text differ slightly from call to call, and some chunks are within 0.001 of each other.
+It exits with 1 when a question's expected chunks are not all within the top `PM_COPILOT_RAG_TOP_K` (the number of chunks the agent gets), including when a label no longer matches any stored chunk, for example after a README heading was renamed. Ranks can move by one between runs: the embeddings of the same text differ slightly from call to call, and some chunks are within 0.001 of each other.
 
 ### Answer eval
 
@@ -215,20 +215,20 @@ The eval answers every question with the LangGraph agent, in a new in-memory thr
 
 ```bash
 cd backend
-uv run python -m openmfp_copilot.evals.answers                  # all questions
-uv run python -m openmfp_copilot.evals.answers --cases q01,q04  # a subset
-uv run python -m openmfp_copilot.evals.answers --variant v1     # after a change, next to baseline
-uv run python -m openmfp_copilot.evals.answers --max-cost-usd 1 # stop starting questions after $1
+uv run python -m pm_copilot.evals.answers                       # all questions
+uv run python -m pm_copilot.evals.answers --cases q01,q04       # a subset
+uv run python -m pm_copilot.evals.answers --variant v1          # after a change, next to baseline
+uv run python -m pm_copilot.evals.answers --max-cost-usd 1      # stop starting questions after $1
 ```
 
 It prints a line per question, the means with a 95% confidence interval and the cost (agent, judge and failed attempts, from the token usage and the prices in `agent/catalog.py`), and writes each run to `.claude/hillclimb/agent-answers/<variant>/`: `results.jsonl` (scores, judge reasons, token usage, latency), `traces/` (the full conversation per question) and `errors.jsonl` (attempts that failed, such as API errors or timeouts; they are retried on the next run, and finished questions are skipped). The first run (`claude-haiku-5-5`, 26 questions, 1 repetition) scored `facts_covered` 0.97 ± 0.05, with no invented details and no contradictions, in 43 s for about $0.23, 93% of it for the judge.
 
 #### Comparing models
 
-To compare models, run the eval once per model with `OPENMFP_COPILOT_ANTHROPIC_MODEL` set, into its own folder:
+To compare models, run the eval once per model with `PM_COPILOT_ANTHROPIC_MODEL` set, into its own folder:
 
 ```bash
-OPENMFP_COPILOT_ANTHROPIC_MODEL=claude-sonnet-5-5 uv run python -m openmfp_copilot.evals.answers \
+PM_COPILOT_ANTHROPIC_MODEL=claude-sonnet-5-5 uv run python -m pm_copilot.evals.answers \
   --flow-dir ../.claude/hillclimb/agent-models --variant v1
 ```
 
@@ -245,7 +245,7 @@ Haiku missed a fact in three answers (q04, q11, q13), the others only in q13, wh
 
 ## MCP server
 
-`openmfp_copilot.mcp_server` offers the documentation tools to MCP clients. It has no language model of its own: the client (for example Claude Code) decides when to call the tools and writes the answer.
+`pm_copilot.mcp_server` offers the documentation tools to MCP clients. It has no language model of its own: the client (for example Claude Code) decides when to call the tools and writes the answer.
 
 | Tool | Returns |
 |---|---|
@@ -261,13 +261,13 @@ It needs the database with ingested chunks and the API keys from `backend/.env`,
 - **stdio**: the client starts the server as a subprocess. From the repository root:
 
   ```bash
-  claude mcp add openmfp-copilot -- uv --directory "$PWD/backend" run python -m openmfp_copilot.mcp_server
+  claude mcp add platform-mesh-copilot -- uv --directory "$PWD/backend" run python -m pm_copilot.mcp_server
   ```
 
 - **Streamable HTTP**: the running backend serves it at `http://localhost:8000/mcp` (stateless, no separate process):
 
   ```bash
-  claude mcp add --transport http openmfp-copilot-http http://localhost:8000/mcp
+  claude mcp add --transport http platform-mesh-copilot-http http://localhost:8000/mcp
 
   # check it: list the tools (the answer is a Server-Sent Event)
   curl -s http://localhost:8000/mcp \
@@ -291,9 +291,9 @@ uv run ruff format .               # format
 uv run mypy src tests migrations   # type check (strict)
 ```
 
-Database tests use a separate `openmfp_copilot_test` database on the Compose PostgreSQL, which they create and migrate on their own; each test is rolled back. When PostgreSQL is not running they are skipped locally; in CI they are required.
+Database tests use a separate `pm_copilot_test` database on the Compose PostgreSQL, which they create and migrate on their own; each test is rolled back. When PostgreSQL is not running they are skipped locally; in CI they are required.
 
-Migrations use [Alembic](https://alembic.sqlalchemy.org/) and read `OPENMFP_COPILOT_DATABASE_URL`:
+Migrations use [Alembic](https://alembic.sqlalchemy.org/) and read `PM_COPILOT_DATABASE_URL`:
 
 ```bash
 uv run alembic upgrade head                 # apply all migrations
@@ -313,7 +313,7 @@ pnpm build                         # type check (tsc -b) and production build in
 ### Database
 
 ```bash
-docker compose up -d --wait   # postgres://copilot:copilot@localhost:5432/openmfp_copilot
+docker compose up -d --wait   # postgres://copilot:copilot@localhost:5432/pm_copilot
 docker compose down           # stop; add -v to delete the data volume
 ```
 

@@ -6,23 +6,23 @@ import pytest
 from sqlalchemy import select
 from voyageai.client_async import AsyncClient
 
-from openmfp_copilot.db.session import SessionFactory
-from openmfp_copilot.documents.embeddings import Embedder
-from openmfp_copilot.documents.ingestion import (
+from pm_copilot.db.session import SessionFactory
+from pm_copilot.documents.embeddings import Embedder
+from pm_copilot.documents.ingestion import (
     Ingestion,
     IngestionResult,
     LibraryIngestionResult,
 )
-from openmfp_copilot.documents.models import EMBEDDING_DIMENSIONS, DocumentChunk, DocumentSource
-from openmfp_copilot.github.client import (
+from pm_copilot.documents.models import EMBEDDING_DIMENSIONS, DocumentChunk, DocumentSource
+from pm_copilot.github.client import (
     DocumentNotFoundError,
     GitHubClient,
     IncompleteFileListError,
     ReadmeNotFoundError,
 )
-from openmfp_copilot.ingest import parse_args
-from openmfp_copilot.libraries.models import Library
-from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
+from pm_copilot.ingest import parse_args
+from pm_copilot.libraries.models import Library
+from pm_copilot.libraries.repository import KNOWN_LIBRARIES
 
 pytestmark = pytest.mark.anyio
 

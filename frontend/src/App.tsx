@@ -112,7 +112,7 @@ function App() {
       <header className="border-b border-slate-200">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-8 py-4">
           <div className="flex flex-col gap-1">
-            <h1 className="text-3xl font-semibold text-slate-900">OpenMFP Copilot</h1>
+            <h1 className="text-3xl font-semibold text-slate-900">Platform Mesh Copilot</h1>
             <p className="text-slate-600">
               Ask questions about the OpenMFP and Platform Mesh libraries.
             </p>

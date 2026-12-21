@@ -1,4 +1,4 @@
-from openmfp_copilot.documents.chunking import Section, split_markdown
+from pm_copilot.documents.chunking import Section, split_markdown
 
 
 def test_splits_by_headings_and_keeps_the_heading_path() -> None:
