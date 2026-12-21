@@ -6,8 +6,8 @@ import pytest
 from pydantic import SecretStr
 from voyageai.client_async import AsyncClient
 
-from openmfp_copilot.config import Settings
-from openmfp_copilot.documents.embeddings import (
+from pm_copilot.config import Settings
+from pm_copilot.documents.embeddings import (
     MAX_TEXTS_PER_REQUEST,
     Embedder,
     create_voyage_client,

@@ -9,11 +9,11 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from openmfp_copilot.api.dependencies import get_anthropic_client
-from openmfp_copilot.ask.models import Answer, StandaloneQuestion
-from openmfp_copilot.config import Settings
-from openmfp_copilot.libraries.models import Organization
-from openmfp_copilot.main import create_anthropic_client
+from pm_copilot.api.dependencies import get_anthropic_client
+from pm_copilot.ask.models import Answer, StandaloneQuestion
+from pm_copilot.config import Settings
+from pm_copilot.libraries.models import Organization
+from pm_copilot.main import create_anthropic_client
 from tests.fakes import LangfuseSpans
 
 pytestmark = pytest.mark.usefixtures("fake_search")

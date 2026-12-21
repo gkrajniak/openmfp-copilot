@@ -9,8 +9,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from openmfp_copilot.api.dependencies import get_anthropic_client
-from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS
+from pm_copilot.api.dependencies import get_anthropic_client
+from pm_copilot.ask.service import MAX_TOOL_ROUNDS
 from tests.fakes import (
     STANDALONE_QUESTION,
     FakeClient,

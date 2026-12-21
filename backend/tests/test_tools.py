@@ -5,11 +5,11 @@ import httpx2
 import pytest
 from anthropic.types.beta import BetaToolUseBlock
 
-from openmfp_copilot.ask.tools import NO_MATCHES, ToolExecutor
-from openmfp_copilot.documents.search import DocumentSearch
-from openmfp_copilot.github.client import GitHubClient
-from openmfp_copilot.libraries.models import Organization
-from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
+from pm_copilot.ask.tools import NO_MATCHES, ToolExecutor
+from pm_copilot.documents.search import DocumentSearch
+from pm_copilot.github.client import GitHubClient
+from pm_copilot.libraries.models import Organization
+from pm_copilot.libraries.repository import KNOWN_LIBRARIES
 from tests.fakes import FakeSearch, chunk_match, get_document_call, get_readme_call
 
 pytestmark = pytest.mark.anyio

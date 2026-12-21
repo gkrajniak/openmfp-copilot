@@ -8,9 +8,9 @@ from langfuse import Langfuse
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from openmfp_copilot.ask.models import StandaloneQuestion
-from openmfp_copilot.documents.repository import ChunkMatch, SourceKey
-from openmfp_copilot.libraries.models import Organization
+from pm_copilot.ask.models import StandaloneQuestion
+from pm_copilot.documents.repository import ChunkMatch, SourceKey
+from pm_copilot.libraries.models import Organization
 
 STANDALONE_QUESTION = "How do I configure portal-ui-lib?"
 

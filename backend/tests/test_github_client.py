@@ -4,7 +4,7 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
-from openmfp_copilot.github.client import (
+from pm_copilot.github.client import (
     DocumentNotFoundError,
     GitHubClient,
     IncompleteFileListError,
@@ -49,7 +49,7 @@ async def test_get_readme_requests_raw_readme_from_github_api() -> None:
     assert str(request.url) == "https://api.github.com/repos/platform-mesh/portal/readme"
     assert request.headers["Accept"] == "application/vnd.github.raw+json"
     assert request.headers["X-GitHub-Api-Version"] == "2022-11-28"
-    assert request.headers["User-Agent"] == "openmfp-copilot"
+    assert request.headers["User-Agent"] == "platform-mesh-copilot"
 
 
 async def test_get_readme_requests_readme_of_a_directory() -> None:

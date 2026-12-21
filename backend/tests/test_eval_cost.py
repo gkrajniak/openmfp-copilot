@@ -1,6 +1,6 @@
 import pytest
 
-from openmfp_copilot.evals.cost import usage_cost_usd
+from pm_copilot.evals.cost import usage_cost_usd
 
 
 def test_usage_cost_prices_each_token_kind_at_the_model_rate() -> None:

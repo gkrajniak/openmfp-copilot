@@ -1,9 +1,9 @@
 import pytest
 from langchain_core.documents import Document
 
-from openmfp_copilot.agent.retriever import DocumentChunkRetriever
-from openmfp_copilot.documents.search import ChunkSearch, DocumentSearch
-from openmfp_copilot.libraries.models import Organization
+from pm_copilot.agent.retriever import DocumentChunkRetriever
+from pm_copilot.documents.search import ChunkSearch, DocumentSearch
+from pm_copilot.libraries.models import Organization
 from tests.fakes import FakeSearch, chunk_match
 
 pytestmark = pytest.mark.anyio

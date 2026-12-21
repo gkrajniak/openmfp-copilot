@@ -18,8 +18,8 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field, PostgresDsn
 
-from openmfp_copilot.agent.checkpoints import postgres_checkpoints
-from openmfp_copilot.agent.graph import (
+from pm_copilot.agent.checkpoints import postgres_checkpoints
+from pm_copilot.agent.graph import (
     AgentEvent,
     AgentSources,
     AgentThread,
@@ -29,16 +29,16 @@ from openmfp_copilot.agent.graph import (
     create_chat_model,
     create_chat_models,
 )
-from openmfp_copilot.agent.retriever import DocumentChunkRetriever
-from openmfp_copilot.ask.models import TextDelta
-from openmfp_copilot.ask.service import MAX_TOOL_ROUNDS, AnswerUnavailableError
-from openmfp_copilot.config import CLAUDE_MODELS, ClaudeModel, PromptCacheTtl, Settings
-from openmfp_copilot.documents.readme import ReadmeReader
-from openmfp_copilot.documents.repository import ChunkMatch
-from openmfp_copilot.github.client import GitHubClient
-from openmfp_copilot.libraries.models import Organization
-from openmfp_copilot.libraries.repository import KNOWN_LIBRARIES
-from openmfp_copilot.observability import untraced_langfuse
+from pm_copilot.agent.retriever import DocumentChunkRetriever
+from pm_copilot.ask.models import TextDelta
+from pm_copilot.ask.service import MAX_TOOL_ROUNDS, AnswerUnavailableError
+from pm_copilot.config import CLAUDE_MODELS, ClaudeModel, PromptCacheTtl, Settings
+from pm_copilot.documents.readme import ReadmeReader
+from pm_copilot.documents.repository import ChunkMatch
+from pm_copilot.github.client import GitHubClient
+from pm_copilot.libraries.models import Organization
+from pm_copilot.libraries.repository import KNOWN_LIBRARIES
+from pm_copilot.observability import untraced_langfuse
 from tests.fakes import FakeSearch, LangfuseSpans, chunk_match
 
 pytestmark = pytest.mark.anyio

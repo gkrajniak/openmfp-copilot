@@ -7,7 +7,7 @@ from anthropic import AsyncAnthropic
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.ai import InputTokenDetails, UsageMetadata
 
-from openmfp_copilot.evals.answer_judge import (
+from pm_copilot.evals.answer_judge import (
     AnswerJudge,
     FactVerdict,
     JudgeError,
@@ -17,7 +17,7 @@ from openmfp_copilot.evals.answer_judge import (
     explain,
     grade,
 )
-from openmfp_copilot.evals.answers import (
+from pm_copilot.evals.answers import (
     DEFAULT_QUESTIONS,
     AnswerCase,
     AttemptFailedError,

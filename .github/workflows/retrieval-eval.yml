@@ -3,13 +3,13 @@ name: retrieval-eval
 on:
   pull_request:
     paths:
-      - "backend/src/openmfp_copilot/documents/**"
-      - "backend/src/openmfp_copilot/github/**"
-      - "backend/src/openmfp_copilot/libraries/**"
-      - "backend/src/openmfp_copilot/db/**"
-      - "backend/src/openmfp_copilot/ingest.py"
-      - "backend/src/openmfp_copilot/config.py"
-      - "backend/src/openmfp_copilot/evals/retrieval.py"
+      - "backend/src/pm_copilot/documents/**"
+      - "backend/src/pm_copilot/github/**"
+      - "backend/src/pm_copilot/libraries/**"
+      - "backend/src/pm_copilot/db/**"
+      - "backend/src/pm_copilot/ingest.py"
+      - "backend/src/pm_copilot/config.py"
+      - "backend/src/pm_copilot/evals/retrieval.py"
       - "backend/evals/retrieval_questions.toml"
       - "backend/migrations/**"
       - ".github/workflows/retrieval-eval.yml"
@@ -37,18 +37,18 @@ jobs:
         env:
           POSTGRES_USER: copilot
           POSTGRES_PASSWORD: copilot
-          POSTGRES_DB: openmfp_copilot
+          POSTGRES_DB: pm_copilot
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U copilot -d openmfp_copilot"
+          --health-cmd "pg_isready -U copilot -d pm_copilot"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      OPENMFP_COPILOT_DATABASE_URL: postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot
-      OPENMFP_COPILOT_GITHUB_TOKEN: ${{ github.token }}
-      OPENMFP_COPILOT_VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+      PM_COPILOT_DATABASE_URL: postgresql+asyncpg://copilot:copilot@localhost:5432/pm_copilot
+      PM_COPILOT_GITHUB_TOKEN: ${{ github.token }}
+      PM_COPILOT_VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
     steps:
       - uses: actions/checkout@v7
 
@@ -63,10 +63,10 @@ jobs:
         run: uv run alembic upgrade head
 
       - name: Ingest the docs from GitHub
-        run: uv run python -m openmfp_copilot.ingest
+        run: uv run python -m pm_copilot.ingest
 
       - name: Retrieval eval
-        run: uv run python -m openmfp_copilot.evals.retrieval | tee "$RUNNER_TEMP/retrieval-eval.txt"
+        run: uv run python -m pm_copilot.evals.retrieval | tee "$RUNNER_TEMP/retrieval-eval.txt"
 
       - name: Summary
         if: always()

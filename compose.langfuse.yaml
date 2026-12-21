@@ -1,4 +1,4 @@
-name: openmfp-copilot-langfuse
+name: pm-copilot-langfuse
 
 x-langfuse-env: &langfuse-env
   NEXTAUTH_URL: http://localhost:3000

@@ -8,8 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from openmfp_copilot import main
-from openmfp_copilot.github.client import GitHubClient
+from pm_copilot import main
+from pm_copilot.github.client import GitHubClient
 
 LOCALHOST = "http://localhost:8000"
 MCP_HEADERS = {

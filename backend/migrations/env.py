@@ -10,8 +10,8 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from openmfp_copilot.config import get_settings
-from openmfp_copilot.documents.models import DocumentChunk
+from pm_copilot.config import get_settings
+from pm_copilot.documents.models import DocumentChunk
 
 logging.basicConfig(format="%(levelname)-5.5s [%(name)s] %(message)s")
 logging.getLogger("alembic").setLevel(logging.INFO)

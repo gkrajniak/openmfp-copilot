@@ -18,18 +18,18 @@ from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from openmfp_copilot.api.dependencies import get_document_search, get_github_client, get_langfuse
-from openmfp_copilot.config import Settings, get_settings
-from openmfp_copilot.db.session import SessionFactory
-from openmfp_copilot.github.client import GitHubClient
-from openmfp_copilot.main import create_app
+from pm_copilot.api.dependencies import get_document_search, get_github_client, get_langfuse
+from pm_copilot.config import Settings, get_settings
+from pm_copilot.db.session import SessionFactory
+from pm_copilot.github.client import GitHubClient
+from pm_copilot.main import create_app
 from tests.fakes import FakeSearch, LangfuseSpans
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 TEST_DATABASE_URL = make_url(
     os.environ.get(
-        "OPENMFP_COPILOT_TEST_DATABASE_URL",
-        "postgresql+asyncpg://copilot:copilot@localhost:5432/openmfp_copilot_test",
+        "PM_COPILOT_TEST_DATABASE_URL",
+        "postgresql+asyncpg://copilot:copilot@localhost:5432/pm_copilot_test",
     )
 )
 
@@ -62,7 +62,7 @@ def test_database_url() -> str:
     subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=BACKEND_DIR,
-        env={**os.environ, "OPENMFP_COPILOT_DATABASE_URL": url},
+        env={**os.environ, "PM_COPILOT_DATABASE_URL": url},
         check=True,
         capture_output=True,
     )
