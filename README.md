@@ -218,9 +218,10 @@ cd backend
 uv run python -m openmfp_copilot.evals.answers                  # all questions
 uv run python -m openmfp_copilot.evals.answers --cases q01,q04  # a subset
 uv run python -m openmfp_copilot.evals.answers --variant v1     # after a change, next to baseline
+uv run python -m openmfp_copilot.evals.answers --max-cost-usd 1 # stop starting questions after $1
 ```
 
-It prints a line per question and the means with a 95% confidence interval, and writes each run to `.claude/hillclimb/agent-answers/<variant>/`: `results.jsonl` (scores, judge reasons, token usage, latency), `traces/` (the full conversation per question) and `errors.jsonl` (attempts that failed, such as API errors or timeouts; they are retried on the next run, and finished questions are skipped). The first run (`claude-haiku-5-5`, 26 questions, 1 repetition) scored `facts_covered` 0.97 ± 0.05, with no invented details and no contradictions, in 43 s for about $0.23, 93% of it for the judge.
+It prints a line per question, the means with a 95% confidence interval and the cost (agent, judge and failed attempts, from the token usage and the prices in `agent/catalog.py`), and writes each run to `.claude/hillclimb/agent-answers/<variant>/`: `results.jsonl` (scores, judge reasons, token usage, latency), `traces/` (the full conversation per question) and `errors.jsonl` (attempts that failed, such as API errors or timeouts; they are retried on the next run, and finished questions are skipped). The first run (`claude-haiku-5-5`, 26 questions, 1 repetition) scored `facts_covered` 0.97 ± 0.05, with no invented details and no contradictions, in 43 s for about $0.23, 93% of it for the judge.
 
 #### Comparing models
 
@@ -340,6 +341,8 @@ Answer eval runs are not traced yet. Compared to the official file, it pins Lang
 GitHub Actions runs `.github/workflows/backend.yml` (ruff, mypy, pytest with a pgvector PostgreSQL service) on changes under `backend/`, and `.github/workflows/frontend.yml` (Vitest, oxlint, build) on changes under `frontend/`.
 
 `.github/workflows/retrieval-eval.yml` runs the retrieval eval on pull requests that change search, chunking, ingestion, the library list, the database schema, the settings or the labeled questions, and on demand ("Run workflow"). It ingests every library from GitHub into an empty database and then runs the eval, so it also tests chunker and ingestion changes; the run summary shows the report. It needs the repository secret `VOYAGE_API_KEY`; GitHub's built-in token covers the GitHub API. One run embeds about 117k tokens (about $0.007 with voyage-4) and took about 75 seconds locally. Because it reads the docs as they are on GitHub, a renamed heading upstream can fail a pull request that did not cause it: update the label in `backend/evals/retrieval_questions.toml`.
+
+`.github/workflows/answer-eval.yml` runs the answer eval when a pull request gets the `answer-eval` label, and on demand. To run it again on a later commit, remove the label and add it again. It ingests the docs like the retrieval eval and answers all 26 questions once with the default agent model. The job fails when an answer contradicts the documentation or when a question has no answer (a failed attempt, or skipped because the run passed its $1 cost cap). `facts_covered` and invented details are reported but don't fail the job: one run is too noisy for a threshold (in the baseline, 2 of 26 answers had an invented detail). The report goes to the run summary and to a pull request comment that each run updates; the results and traces are uploaded as the `answer-eval` artifact. It needs the repository secrets `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`. The stored Haiku runs cost $0.23 to $0.35 each, more than 90% of it for the judge.
 
 ## License
 

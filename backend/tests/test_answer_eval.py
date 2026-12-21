@@ -21,9 +21,12 @@ from openmfp_copilot.evals.answers import (
     DEFAULT_QUESTIONS,
     AnswerCase,
     AttemptFailedError,
+    CostBudget,
     RunWriter,
     anthropic_usage,
+    format_cost,
     format_summary,
+    gate_failures,
     judge_documentation,
     load_answer_cases,
     mean_with_ci,
@@ -278,8 +281,61 @@ def test_summary_lists_each_case_and_the_averages() -> None:
     assert "scored 2, truncated 1, failed attempts 1" in summary
 
 
+HAIKU_MILLION_OUTPUT = {"output_tokens": 1_000_000}
+
+
+def test_cost_adds_agent_judge_and_failed_attempts() -> None:
+    rows = [
+        scored_row(
+            "q01",
+            1.0,
+            model="claude-haiku-5-5",
+            usage=HAIKU_MILLION_OUTPUT,
+            judge_model="claude-sonnet-5-5",
+            judge_usage={"input_tokens": 1_000_000},
+        ),
+        {"prompt_id": "q02", "rep": 0, "status": "truncated", "grade": {}},
+    ]
+    errors = [
+        {"prompt_id": "q03", "rep": 0, "usage": HAIKU_MILLION_OUTPUT},
+        {"prompt_id": "q04", "rep": 0, "usage": {"claude-sonnet-5-5": HAIKU_MILLION_OUTPUT}},
+        {"prompt_id": "q05", "rep": 0, "usage": None},
+    ]
+
+    cost = format_cost(rows, errors, "claude-haiku-5-5", "5m")
+
+    assert cost == "cost $13.000 (agent $0.500, judge $2.000, failed attempts $10.500)"
+
+
+def test_budget_is_exhausted_once_the_spend_reaches_the_cap() -> None:
+    budget = CostBudget(limit_usd=0.6, cache_ttl="5m")
+    budget.add_row(scored_row("q01", 1.0, model="claude-haiku-5-5", usage=HAIKU_MILLION_OUTPUT))
+    assert not budget.exhausted
+
+    budget.add_error({"usage": HAIKU_MILLION_OUTPUT}, "claude-haiku-5-5")
+    assert budget.exhausted
+    assert not CostBudget(limit_usd=None, cache_ttl="5m", spent_usd=100.0).exhausted
+
+
+def test_gate_fails_on_contradictions_unanswered_questions_and_skips() -> None:
+    contradicted = scored_row("q01", 1.0)
+    contradicted["grade"]["no_contradiction"] = 0.0
+    invented = scored_row("q02", 0.5)
+    invented["grade"]["no_invented"] = 0.0
+    rows = [contradicted, invented, scored_row("q03", 1.0)]
+    errors = [{"prompt_id": "q03", "rep": 0}, {"prompt_id": "q04", "rep": 0}]
+
+    assert gate_failures(rows, errors, skipped=2) == [
+        "q01 rep0 contradicts the documentation",
+        "q04 rep0 has no answer: the attempt failed",
+        "2 attempts skipped because the cost cap was reached",
+    ]
+    assert gate_failures([invented], [], skipped=0) == []
+
+
 def test_parse_args_accepts_only_baseline_or_numbered_variants() -> None:
     assert parse_args(["--cases", "q01,q04"]).cases == ["q01", "q04"]
     assert parse_args(["--variant", "v2"]).variant == "v2"
+    assert parse_args(["--max-cost-usd", "1"]).max_cost_usd == 1.0
     with pytest.raises(SystemExit):
         parse_args(["--variant", "better-prompt"])
