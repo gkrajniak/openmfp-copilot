@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -8,9 +9,16 @@ import httpx2
 from anthropic import AsyncAnthropic
 
 from pm_copilot.config import CLAUDE_MODELS, Settings, get_settings
+from pm_copilot.docs_keeper.code import CodeTools, shallow_clone
 from pm_copilot.docs_keeper.review import DocsReviewer, DocumentReview
-from pm_copilot.docs_keeper.rewrite import DEFAULT_MAX_ROUNDS, DocsRewriter, RewriteResult
+from pm_copilot.docs_keeper.rewrite import (
+    DEFAULT_MAX_ROUNDS,
+    CodeContext,
+    DocsRewriter,
+    RewriteResult,
+)
 from pm_copilot.docs_keeper.rules import REVIEW_RULES
+from pm_copilot.docs_keeper.verify import DEFAULT_MAX_VERIFY_TURNS, CodeCheck, CodeVerifier
 from pm_copilot.documents.chunking import split_markdown
 from pm_copilot.documents.ingestion import fetch_library_documents, source_title
 from pm_copilot.evals.cost import usage_cost_usd
@@ -54,6 +62,27 @@ def format_report(library: Library, reviews: Sequence[DocumentReview]) -> str:
     return "\n".join(lines)
 
 
+def format_code_check(code_check: CodeCheck, tool_calls: int) -> list[str]:
+    verdicts = [claim.verdict for claim in code_check.claims]
+    lines = [
+        f"{len(verdicts)} claims, {tool_calls} code lookups: "
+        f"{verdicts.count('confirmed')} confirmed, {verdicts.count('contradicted')} contradicted "
+        f"and corrected, {verdicts.count('not_found')} not found in the code.",
+        "",
+    ]
+    for claim in code_check.corrections:
+        lines += [
+            f"- **Corrected:** {claim.claim}",
+            f"  - The code says: {claim.correction}",
+            f"  - Evidence: {', '.join(f'`{reference}`' for reference in claim.evidence)}",
+        ]
+    not_found = [claim.claim for claim in code_check.claims if claim.verdict == "not_found"]
+    if not_found:
+        lines += ["", "Not found in the code, kept as written:", ""]
+        lines += [f"- {claim}" for claim in not_found]
+    return [*lines, ""]
+
+
 def format_rewrite_report(
     before: DocumentReview, result: RewriteResult, after: DocumentReview, output: Path
 ) -> str:
@@ -66,6 +95,9 @@ def format_rewrite_report(
         "",
         f"Written to `{output}` after {result.rounds} rounds.",
         "",
+        "## Checked against the source code",
+        "",
+        *format_code_check(result.code_check, result.code_tool_calls),
         "## Fact check of the last round",
         "",
     ]
@@ -111,6 +143,7 @@ async def rewrite_document(
     output: Path,
     model: str,
     max_rounds: int,
+    max_verify_turns: int,
 ) -> tuple[str, str]:
     async with anthropic_client(settings) as client:
         documents = await library_documents(settings, library)
@@ -120,9 +153,16 @@ async def rewrite_document(
         title = source_title(library, source_path)
         reviewer = DocsReviewer(client, model)
         before = await reviewer.review(title, split_markdown(original, title))
-        result = await DocsRewriter(client, model, max_rounds).rewrite(
-            title, original, before.findings
-        )
+        with tempfile.TemporaryDirectory(prefix="docs-keeper-") as directory:
+            clone = Path(directory) / library.github_repository
+            await shallow_clone(library, clone)
+            verifier = CodeVerifier(client, model, max_verify_turns)
+            result = await DocsRewriter(client, model, max_rounds, verifier).rewrite(
+                title,
+                original,
+                before.findings,
+                CodeContext(CodeTools(clone), library.directory),
+            )
         after = await reviewer.review(title, split_markdown(result.markdown, title))
     return result.markdown, format_rewrite_report(before, result, after, output)
 
@@ -139,13 +179,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     review.add_argument("library", help="organization/name, for example openmfp/portal-ui-lib")
     review.add_argument("--model", choices=CLAUDE_MODELS, default=None)
     rewrite = commands.add_parser(
-        "rewrite", help="rewrite one document, check that it keeps every fact, write it to a file"
+        "rewrite",
+        help="check one document against the source code, rewrite it, check that it keeps "
+        "every fact, and write it to a file",
     )
     rewrite.add_argument("library", help="organization/name, for example openmfp/portal-ui-lib")
     rewrite.add_argument("source", help="README or a docs/ path such as docs/guide.md")
     rewrite.add_argument("--out", type=Path, required=True, help="file to write the rewrite to")
     rewrite.add_argument("--model", choices=CLAUDE_MODELS, default=None)
     rewrite.add_argument("--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS)
+    rewrite.add_argument("--max-verify-turns", type=int, default=DEFAULT_MAX_VERIFY_TURNS)
     return parser.parse_args(argv)
 
 
@@ -158,7 +201,15 @@ def main(argv: list[str] | None = None) -> None:
         report = asyncio.run(review_library(settings, library, model))
     else:
         markdown, report = asyncio.run(
-            rewrite_document(settings, library, args.source, args.out, model, args.max_rounds)
+            rewrite_document(
+                settings,
+                library,
+                args.source,
+                args.out,
+                model,
+                args.max_rounds,
+                args.max_verify_turns,
+            )
         )
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(markdown)
