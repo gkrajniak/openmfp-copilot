@@ -6,12 +6,13 @@ from typing import Any, cast
 
 import pytest
 from anthropic import AsyncAnthropic
-from anthropic.types import TextBlock
+from anthropic.types import TextBlock, ToolUseBlock
 
 from pm_copilot.docs_keeper.code import CodeTools
 from pm_copilot.docs_keeper.review import Finding
 from pm_copilot.docs_keeper.rewrite import (
     REWRITE_SYSTEM_PROMPT,
+    SUBMIT_FACT_CHECK,
     CodeContext,
     DocsRewriter,
     FactCheck,
@@ -64,7 +65,10 @@ def rewrite_response(text: str, model: str = MODEL, stop_reason: str = "end_turn
 
 
 def check_response(check: FactCheck) -> Any:
-    return SimpleNamespace(model=MODEL, stop_reason="end_turn", parsed_output=check, usage=usage())
+    submit = ToolUseBlock(
+        type="tool_use", id="toolu_1", name=SUBMIT_FACT_CHECK, input=check.model_dump()
+    )
+    return SimpleNamespace(model=MODEL, stop_reason="tool_use", content=[submit], usage=usage())
 
 
 class FakeMessages:
@@ -72,7 +76,7 @@ class FakeMessages:
         self.rewrites = rewrites
         self.checks = checks
         self.stream_calls: list[dict[str, Any]] = []
-        self.parse_calls: list[dict[str, Any]] = []
+        self.create_calls: list[dict[str, Any]] = []
 
     @asynccontextmanager
     async def stream(self, **kwargs: Any) -> AsyncIterator[Any]:
@@ -84,8 +88,8 @@ class FakeMessages:
 
         yield SimpleNamespace(get_final_message=get_final_message)
 
-    async def parse(self, **kwargs: Any) -> Any:
-        self.parse_calls.append(kwargs)
+    async def create(self, **kwargs: Any) -> Any:
+        self.create_calls.append(kwargs)
         return self.checks.pop(0)
 
 
@@ -161,6 +165,15 @@ async def test_rewrite_ends_after_one_round_when_the_fact_check_passes() -> None
     assert result.code_check == CODE_CHECK
     assert result.code_tool_calls == 3
     assert [call.step for call in result.calls] == ["verify", "rewrite", "check"]
+    assert [tool["name"] for tool in messages.create_calls[0]["tools"]] == [SUBMIT_FACT_CHECK]
+
+
+async def test_rewrite_fails_when_the_fact_check_gives_no_answer() -> None:
+    no_answer = SimpleNamespace(model=MODEL, stop_reason="end_turn", content=[], usage=usage())
+    messages = FakeMessages([rewrite_response("# Start\n")], [no_answer])
+
+    with pytest.raises(RewriteError, match="stop reason end_turn"):
+        await rewriter(messages).rewrite(TITLE, ORIGINAL, [FINDING], CODE)
 
 
 async def test_rewrite_checks_the_original_against_the_code_once_before_rewriting() -> None:

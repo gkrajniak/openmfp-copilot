@@ -12,6 +12,7 @@ from pm_copilot.docs_keeper.code import (
     clone_url,
 )
 from pm_copilot.docs_keeper.verify import (
+    SUBMIT_CODE_CHECK,
     ClaimVerdict,
     CodeCheck,
     CodeVerifier,
@@ -156,12 +157,15 @@ def test_verify_prompt_names_the_library_folder_of_a_monorepo() -> None:
     assert prompt.endswith('<document title="platform-mesh/portal-ui-lib">\n# Doc\n</document>')
 
 
-def response(stop_reason: str, content: list[Any], parsed: CodeCheck | None = None) -> Any:
+def submit(check: CodeCheck) -> BetaToolUseBlock:
+    return tool_use(SUBMIT_CODE_CHECK, **check.model_dump())
+
+
+def response(stop_reason: str, content: list[Any]) -> Any:
     return SimpleNamespace(
         model=MODEL,
         stop_reason=stop_reason,
         content=content,
-        parsed_output=parsed,
         usage=SimpleNamespace(
             input_tokens=3000,
             output_tokens=200,
@@ -177,7 +181,7 @@ class FakeMessages:
         self.responses = responses
         self.calls: list[dict[str, Any]] = []
 
-    async def parse(self, **kwargs: Any) -> Any:
+    async def create(self, **kwargs: Any) -> Any:
         self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
         return self.responses.pop(0)
 
@@ -198,7 +202,7 @@ async def test_verify_reads_the_code_with_tools_then_returns_the_verdicts(
     messages = FakeMessages(
         [
             response("tool_use", [tool_use("search_code", pattern=r"\bport\b", path="src")]),
-            response("end_turn", [], CONTRADICTED),
+            response("tool_use", [submit(CONTRADICTED)]),
         ]
     )
 
@@ -209,21 +213,43 @@ async def test_verify_reads_the_code_with_tools_then_returns_the_verdicts(
     assert [usage["cache_read_input_tokens"] for usage in result.usage] == [2500, 2500]
     tool_result = messages.calls[1]["messages"][-1]["content"][0]
     assert tool_result["content"] == "src/main.ts:2: const port = 4200;"
-    assert messages.calls[0]["output_format"] is CodeCheck
+    assert messages.calls[0]["tools"][-1]["name"] == SUBMIT_CODE_CHECK
     assert messages.calls[0]["cache_control"] == {"type": "ephemeral"}
 
 
 async def test_verify_sends_invalid_evidence_back_to_be_fixed(repository: Path) -> None:
     wrong_line = CodeCheck(claims=[verdict("contradicted", ["src/main.ts:7"], "Port 4200.")])
     messages = FakeMessages(
-        [response("end_turn", [], wrong_line), response("end_turn", [], CONTRADICTED)]
+        [
+            response("tool_use", [submit(wrong_line)]),
+            response("tool_use", [submit(CONTRADICTED)]),
+        ]
     )
 
     result = await verifier(messages).verify("title", "# Doc", CodeTools(repository), "")
 
     assert result.check == CONTRADICTED
-    feedback = messages.calls[1]["messages"][-1]["content"]
-    assert "evidence src/main.ts:7: the file has 2 lines" in feedback
+    rejected = messages.calls[1]["messages"][-1]["content"][0]
+    assert rejected["is_error"] is True
+    assert "evidence src/main.ts:7: the file has 2 lines" in rejected["content"]
+
+
+async def test_verify_runs_lookups_sent_with_a_rejected_answer(repository: Path) -> None:
+    invalid = tool_use(SUBMIT_CODE_CHECK, claims="none")
+    messages = FakeMessages(
+        [
+            response("tool_use", [tool_use("list_files", path=""), invalid]),
+            response("tool_use", [submit(CONTRADICTED)]),
+        ]
+    )
+
+    result = await verifier(messages).verify("title", "# Doc", CodeTools(repository), "")
+
+    assert result.check == CONTRADICTED
+    assert result.tool_calls == 1
+    lookup, rejected = messages.calls[1]["messages"][-1]["content"]
+    assert "is_error" not in lookup
+    assert "do not match the schema" in rejected["content"]
 
 
 async def test_verify_gives_up_after_the_turn_limit(repository: Path) -> None:

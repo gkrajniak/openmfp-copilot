@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import httpx2
-from anthropic import AsyncAnthropic
 
 from pm_copilot.config import CLAUDE_MODELS, Settings, get_settings
 from pm_copilot.docs_keeper.code import CodeTools, shallow_clone
@@ -25,6 +24,7 @@ from pm_copilot.evals.cost import usage_cost_usd
 from pm_copilot.github.client import GitHubClient
 from pm_copilot.libraries.models import Library
 from pm_copilot.libraries.repository import KNOWN_LIBRARIES
+from pm_copilot.tool_answers import create_client
 
 
 def find_library(key: str) -> Library:
@@ -114,19 +114,13 @@ def format_rewrite_report(
     return "\n".join(lines)
 
 
-def anthropic_client(settings: Settings) -> AsyncAnthropic:
-    if settings.anthropic_api_key is None:
-        raise SystemExit("Set PM_COPILOT_ANTHROPIC_API_KEY to use the docs keeper")
-    return AsyncAnthropic(api_key=settings.anthropic_api_key.get_secret_value())
-
-
 async def library_documents(settings: Settings, library: Library) -> dict[str, str]:
     async with httpx2.AsyncClient() as http:
         return await fetch_library_documents(GitHubClient(http, settings.github_token), library)
 
 
-async def review_library(settings: Settings, library: Library, model: str) -> str:
-    async with anthropic_client(settings) as client:
+async def review_library(settings: Settings, library: Library, model: str, *, proxy: bool) -> str:
+    async with create_client(settings, proxy=proxy) as client:
         documents = await library_documents(settings, library)
         reviewer = DocsReviewer(client, model)
         reviews = []
@@ -144,8 +138,10 @@ async def rewrite_document(
     model: str,
     max_rounds: int,
     max_verify_turns: int,
+    *,
+    proxy: bool,
 ) -> tuple[str, str]:
-    async with anthropic_client(settings) as client:
+    async with create_client(settings, proxy=proxy) as client:
         documents = await library_documents(settings, library)
         if source_path not in documents:
             raise SystemExit(f"No '{source_path}' in {library.organization}/{library.name}")
@@ -178,6 +174,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     review.add_argument("library", help="organization/name, for example openmfp/portal-ui-lib")
     review.add_argument("--model", choices=CLAUDE_MODELS, default=None)
+    review.add_argument(
+        "--proxy",
+        action="store_true",
+        help="use the Claude proxy from ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN instead of "
+        "PM_COPILOT_ANTHROPIC_API_KEY",
+    )
     rewrite = commands.add_parser(
         "rewrite",
         help="check one document against the source code, rewrite it, check that it keeps "
@@ -189,6 +191,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     rewrite.add_argument("--model", choices=CLAUDE_MODELS, default=None)
     rewrite.add_argument("--max-rounds", type=int, default=DEFAULT_MAX_ROUNDS)
     rewrite.add_argument("--max-verify-turns", type=int, default=DEFAULT_MAX_VERIFY_TURNS)
+    rewrite.add_argument(
+        "--proxy",
+        action="store_true",
+        help="use the Claude proxy from ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN instead of "
+        "PM_COPILOT_ANTHROPIC_API_KEY",
+    )
     return parser.parse_args(argv)
 
 
@@ -198,7 +206,7 @@ def main(argv: list[str] | None = None) -> None:
     library = find_library(args.library)
     model = args.model or settings.anthropic_model
     if args.command == "review":
-        report = asyncio.run(review_library(settings, library, model))
+        report = asyncio.run(review_library(settings, library, model, proxy=args.proxy))
     else:
         markdown, report = asyncio.run(
             rewrite_document(
@@ -209,6 +217,7 @@ def main(argv: list[str] | None = None) -> None:
                 model,
                 args.max_rounds,
                 args.max_verify_turns,
+                proxy=args.proxy,
             )
         )
         args.out.parent.mkdir(parents=True, exist_ok=True)
