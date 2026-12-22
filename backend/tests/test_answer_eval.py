@@ -4,10 +4,12 @@ from typing import Any, Literal, cast
 
 import pytest
 from anthropic import AsyncAnthropic
+from anthropic.types import ToolUseBlock
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.ai import InputTokenDetails, UsageMetadata
 
 from pm_copilot.evals.answer_judge import (
+    SUBMIT_VERDICT,
     AnswerJudge,
     FactVerdict,
     JudgeError,
@@ -128,16 +130,25 @@ class FakeMessages:
         self.response = response
         self.calls: list[dict[str, Any]] = []
 
-    async def parse(self, **kwargs: Any) -> Any:
+    async def create(self, **kwargs: Any) -> Any:
         self.calls.append(kwargs)
         return self.response
 
 
-def judge_response(model: str, stop_reason: str, parsed: Verdict | None) -> SimpleNamespace:
+def judge_response(model: str, stop_reason: str, verdict: Verdict | None) -> SimpleNamespace:
+    content = (
+        []
+        if verdict is None
+        else [
+            ToolUseBlock(
+                type="tool_use", id="toolu_1", name=SUBMIT_VERDICT, input=verdict.model_dump()
+            )
+        ]
+    )
     return SimpleNamespace(
         model=model,
         stop_reason=stop_reason,
-        parsed_output=parsed,
+        content=content,
         usage=SimpleNamespace(
             input_tokens=900,
             output_tokens=120,
@@ -150,7 +161,7 @@ def judge_response(model: str, stop_reason: str, parsed: Verdict | None) -> Simp
 @pytest.mark.anyio
 async def test_judge_returns_the_verdict_with_model_and_usage() -> None:
     messages = FakeMessages(
-        judge_response("claude-sonnet-5-5", "end_turn", verdict("present", "missing"))
+        judge_response("claude-sonnet-5-5", "tool_use", verdict("present", "missing"))
     )
     judge = AnswerJudge(cast(AsyncAnthropic, SimpleNamespace(messages=messages)))
 
@@ -160,19 +171,24 @@ async def test_judge_returns_the_verdict_with_model_and_usage() -> None:
     assert judgement.model == "claude-sonnet-5-5"
     assert judgement.usage.input_tokens == 900
     assert judgement.usage.cache_read_input_tokens == 0
-    assert messages.calls[0]["output_format"] is Verdict
+    assert [tool["name"] for tool in messages.calls[0]["tools"]] == [SUBMIT_VERDICT]
+    assert messages.calls[0]["tools"][0]["strict"] is True
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("response", "reason"),
     [
-        (judge_response("claude-opus-5-5", "end_turn", verdict("present", "present")), "served by"),
+        (judge_response("claude-opus-5-5", "tool_use", verdict("present", "present")), "served by"),
         (judge_response("claude-sonnet-5-5", "max_tokens", None), "max_tokens"),
-        (judge_response("claude-sonnet-5-5", "end_turn", verdict("present")), r"1\.\.2"),
+        (
+            judge_response("claude-sonnet-5-5", "tool_use", None),
+            f"expected one {SUBMIT_VERDICT} call",
+        ),
+        (judge_response("claude-sonnet-5-5", "tool_use", verdict("present")), r"1\.\.2"),
     ],
 )
-async def test_judge_rejects_another_model_a_cut_off_answer_and_missing_facts(
+async def test_judge_rejects_another_model_a_cut_off_or_missing_answer_and_missing_facts(
     response: SimpleNamespace, reason: str
 ) -> None:
     judge = AnswerJudge(cast(AsyncAnthropic, SimpleNamespace(messages=FakeMessages(response))))
@@ -331,6 +347,11 @@ def test_gate_fails_on_contradictions_unanswered_questions_and_skips() -> None:
         "2 attempts skipped because the cost cap was reached",
     ]
     assert gate_failures([invented], [], skipped=0) == []
+
+
+def test_parse_args_uses_the_copilot_key_unless_proxy_is_set() -> None:
+    assert parse_args([]).proxy is False
+    assert parse_args(["--proxy"]).proxy is True
 
 
 def test_parse_args_accepts_only_baseline_or_numbered_variants() -> None:

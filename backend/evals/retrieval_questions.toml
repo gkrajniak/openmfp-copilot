@@ -53,7 +53,7 @@ facts = [
 [[questions]]
 question = "What CLI flags does create-micro-frontend support?"
 expected = [
-  "openmfp/create-micro-frontend > @openmfp/create-micro-frontend > CLI Flags",
+  "openmfp/create-micro-frontend > @openmfp/create-micro-frontend > CLI flags for npx create-micro-frontend",
 ]
 kind = "docs"
 facts = [
@@ -65,7 +65,7 @@ facts = [
 [[questions]]
 question = "How do I run the OpenMFP portal with docker locally?"
 expected = [
-  "openmfp/portal > OpenMFP Portal > Getting started > Use the docker build locally",
+  "openmfp/portal > OpenMFP Portal > Getting started with the OpenMFP Portal: build it locally > Build the OpenMFP Portal Docker image locally",
 ]
 kind = "docs"
 facts = [
@@ -75,7 +75,7 @@ facts = [
 [[questions]]
 question = "How do I run Storybook for the web components?"
 expected = [
-  "openmfp/webcomponents > OpenMFP Web Components Library > 🚀 Getting Started > Storybook",
+  "openmfp/webcomponents > OpenMFP Web Components Library > 🚀 Getting Started with the OpenMFP Web Components Library > Run Storybook for the OpenMFP web components",
 ]
 kind = "docs"
 facts = [
@@ -87,7 +87,7 @@ facts = [
 [[questions]]
 question = "How are the web components published and versioned?"
 expected = [
-  "openmfp/webcomponents > OpenMFP Web Components Library > Publishing & versioning",
+  "openmfp/webcomponents > OpenMFP Web Components Library > Publishing and versioning of @openmfp/ngx and @openmfp/webcomponents",
 ]
 kind = "docs"
 facts = [
@@ -100,7 +100,7 @@ facts = [
 [[questions]]
 question = "How do I run the unit tests of the Platform Mesh portal-ui-lib?"
 expected = [
-  "platform-mesh/portal-ui-lib > Portal UI Library > Getting Started > Running unit tests",
+  "platform-mesh/portal-ui-lib > Portal UI Library > Getting started with developing @platform-mesh/portal-ui-lib > Run the unit tests and integration tests of @platform-mesh/portal-ui-lib",
 ]
 kind = "docs"
 facts = [
@@ -111,9 +111,9 @@ facts = [
 [[questions]]
 question = "What is the generic UI feature of the Platform Mesh portal-ui-lib?"
 expected = [
-  "platform-mesh/portal-ui-lib > Portal UI Library > Generic UI Feature",
+  "platform-mesh/portal-ui-lib > Portal UI Library > Reuse generic UI web components from @platform-mesh/portal-ui-lib without building a micro frontend",
   "platform-mesh/portal-ui-lib > docs/readme-generic-ui.md > Generic UI Components",
-  "platform-mesh/portal-ui-lib > docs/readme-generic-ui.md > Generic UI Components > Web Components",
+  "platform-mesh/portal-ui-lib > docs/readme-generic-ui.md > Generic UI Components > Generic UI web components: generic-list-view, generic-detail-view, search-list-dynamic-page",
 ]
 kind = "docs"
 facts = [
@@ -152,7 +152,7 @@ expected = [
   "openmfp/portal-ui-lib > Portal UI Library > Local extension development with portal-ui-lib: set up a local instance of your application",
   "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > Develop a micro frontend locally against a running portal: step by step",
   "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > How the portal uses your local content-configuration.json",
-  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > Where your local frontend appears and where it is loaded from",
+  "openmfp/portal-ui-lib > docs/readme-local-setup.md > Local extension development: run a micro frontend locally inside a portal > Where your local frontend appears in the portal and where it is loaded from",
 ]
 kind = "docs"
 facts = [
@@ -165,7 +165,7 @@ facts = [
 [[questions]]
 question = "What should I do when create-micro-frontend fails?"
 expected = [
-  "openmfp/create-micro-frontend > @openmfp/create-micro-frontend > Troubleshooting",
+  "openmfp/create-micro-frontend > @openmfp/create-micro-frontend > Fix errors when scaffolding a micro frontend with npx create-micro-frontend",
 ]
 kind = "docs"
 facts = [
@@ -177,7 +177,7 @@ facts = [
 [[questions]]
 question = "Which components does the web components library provide?"
 expected = [
-  "openmfp/webcomponents > OpenMFP Web Components Library > Components",
+  "openmfp/webcomponents > OpenMFP Web Components Library > Available components: Angular tags, web component tags and documentation",
 ]
 kind = "docs"
 facts = [
@@ -228,7 +228,7 @@ facts = [
 question = "I want to start a fresh Angular or React app that plugs into the portal. Is there a generator?"
 expected = [
   "openmfp/create-micro-frontend > @openmfp/create-micro-frontend",
-  "openmfp/create-micro-frontend > @openmfp/create-micro-frontend > Installation & Usage",
+  "openmfp/create-micro-frontend > @openmfp/create-micro-frontend > Install and run create-micro-frontend to scaffold a micro frontend",
 ]
 kind = "docs"
 facts = [
@@ -240,7 +240,7 @@ facts = [
 [[questions]]
 question = "How can I see the UI components rendered in isolation before using them?"
 expected = [
-  "openmfp/webcomponents > OpenMFP Web Components Library > 🚀 Getting Started > Storybook",
+  "openmfp/webcomponents > OpenMFP Web Components Library > 🚀 Getting Started with the OpenMFP Web Components Library > Run Storybook for the OpenMFP web components",
 ]
 kind = "paraphrase"
 facts = [
@@ -251,7 +251,7 @@ facts = [
 [[questions]]
 question = "How does releasing a new version of the component library work?"
 expected = [
-  "openmfp/webcomponents > OpenMFP Web Components Library > Publishing & versioning",
+  "openmfp/webcomponents > OpenMFP Web Components Library > Publishing and versioning of @openmfp/ngx and @openmfp/webcomponents",
 ]
 kind = "paraphrase"
 facts = [
@@ -264,7 +264,7 @@ facts = [
 question = "Do the OpenMFP and Platform Mesh portal UI libraries need different Node versions?"
 expected = [
   "openmfp/portal-ui-lib > Portal UI Library > Node.js and npm requirements for portal-ui-lib",
-  "platform-mesh/portal-ui-lib > Portal UI Library > Requirements",
+  "platform-mesh/portal-ui-lib > Portal UI Library > Requirements for building @platform-mesh/portal-ui-lib: Node.js and pnpm",
 ]
 kind = "partial"
 facts = [
@@ -275,7 +275,7 @@ facts = [
 [[questions]]
 question = "How do I build both server libraries?"
 expected = [
-  "platform-mesh/portal-server-lib > Portal Server Library > Build",
+  "platform-mesh/portal-server-lib > Portal Server Library (@platform-mesh/portal-server-lib) > Install, build and test @platform-mesh/portal-server-lib > Step 3 of installing, building and testing @platform-mesh/portal-server-lib: build the library with pnpm",
   "openmfp/portal-server-lib > Portal server library (portal-server-lib)",
 ]
 kind = "docs"
@@ -299,7 +299,7 @@ facts = [
 [[questions]]
 question = "Can I run the Platform Mesh portal in a container on my laptop?"
 expected = [
-  "platform-mesh/portal > Platform Mesh Portal > Getting started > Use the docker build locally",
+  "platform-mesh/portal > Platform Mesh Portal > Getting started: install and build the Platform Mesh Portal > Step 4 of building the Platform Mesh Portal: build the Docker image locally",
 ]
 kind = "docs"
 facts = [
@@ -310,7 +310,7 @@ facts = [
 [[questions]]
 question = "What license are these projects under?"
 expected = [
-  "openmfp/portal > OpenMFP Portal > Licensing",
+  "openmfp/portal > OpenMFP Portal > Licensing and copyright of the OpenMFP Portal",
   "openmfp/portal-ui-lib > Portal UI Library > Licensing of openMFP portal-ui-lib",
 ]
 kind = "partial"

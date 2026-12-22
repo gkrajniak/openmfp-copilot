@@ -4,9 +4,11 @@ from typing import Any, cast
 
 import pytest
 from anthropic import AsyncAnthropic
+from anthropic.types import TextBlock, ToolUseBlock
 
 from pm_copilot.docs_keeper.__main__ import find_library, format_report, parse_args
 from pm_copilot.docs_keeper.review import (
+    SUBMIT_REVIEW,
     DocsReviewer,
     DocumentReview,
     Finding,
@@ -33,16 +35,23 @@ class FakeMessages:
         self.response = response
         self.calls: list[dict[str, Any]] = []
 
-    async def parse(self, **kwargs: Any) -> Any:
+    async def create(self, **kwargs: Any) -> Any:
         self.calls.append(kwargs)
         return self.response
 
 
-def review_response(model: str, stop_reason: str, parsed: Review | None) -> SimpleNamespace:
+def review_response(model: str, stop_reason: str, review: Review | None) -> SimpleNamespace:
+    content: list[Any] = [TextBlock(type="text", text="Here is the review.")]
+    if review is not None:
+        content.append(
+            ToolUseBlock(
+                type="tool_use", id="toolu_1", name=SUBMIT_REVIEW, input=review.model_dump()
+            )
+        )
     return SimpleNamespace(
         model=model,
         stop_reason=stop_reason,
-        parsed_output=parsed,
+        content=content,
         usage=SimpleNamespace(
             input_tokens=2000,
             output_tokens=300,
@@ -77,7 +86,7 @@ def test_review_prompt_wraps_each_section_with_its_heading_path() -> None:
 @pytest.mark.anyio
 async def test_review_returns_the_findings_with_model_and_usage() -> None:
     messages = FakeMessages(
-        review_response("claude-haiku-5-5", "end_turn", Review(findings=[FINDING]))
+        review_response("claude-haiku-5-5", "tool_use", Review(findings=[FINDING]))
     )
 
     review = await reviewer(messages).review(TITLE, split_markdown(MARKDOWN, TITLE))
@@ -86,26 +95,32 @@ async def test_review_returns_the_findings_with_model_and_usage() -> None:
     assert review.model == "claude-haiku-5-5"
     assert review.usage["input_tokens"] == 2000
     assert review.usage["cache_read_input_tokens"] == 0
-    assert messages.calls[0]["output_format"] is Review
+    assert [tool["name"] for tool in messages.calls[0]["tools"]] == [SUBMIT_REVIEW]
+    assert messages.calls[0]["tools"][0]["strict"] is True
+    assert f"calling the {SUBMIT_REVIEW} tool" in messages.calls[0]["system"]
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("response", "reason"),
     [
-        (review_response("claude-opus-5-5", "end_turn", Review(findings=[])), "served by"),
+        (review_response("claude-opus-5-5", "tool_use", Review(findings=[])), "served by"),
         (review_response("claude-haiku-5-5", "max_tokens", None), "max_tokens"),
+        (
+            review_response("claude-haiku-5-5", "tool_use", None),
+            f"expected one {SUBMIT_REVIEW} call, got 0",
+        ),
         (
             review_response(
                 "claude-haiku-5-5",
-                "end_turn",
+                "tool_use",
                 Review(findings=[FINDING.model_copy(update={"rule": 9})]),
             ),
             r"unknown rules \[9\]",
         ),
     ],
 )
-async def test_review_rejects_another_model_a_cut_off_answer_and_unknown_rules(
+async def test_review_rejects_another_model_a_cut_off_or_missing_answer_and_unknown_rules(
     response: SimpleNamespace, reason: str
 ) -> None:
     with pytest.raises(ReviewError, match=reason):

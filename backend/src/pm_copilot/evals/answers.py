@@ -15,7 +15,6 @@ from uuid import UUID
 
 import anthropic
 import httpx2
-from anthropic import AsyncAnthropic
 from langchain_core.callbacks import get_usage_metadata_callback
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.messages.ai import UsageMetadata
@@ -38,6 +37,7 @@ from pm_copilot.evals.cost import usage_cost_usd
 from pm_copilot.github.client import GitHubClient
 from pm_copilot.libraries.repository import KNOWN_LIBRARIES
 from pm_copilot.observability import untraced_langfuse
+from pm_copilot.tool_answers import create_client
 
 DEFAULT_QUESTIONS = Path("evals/retrieval_questions.toml")
 DEFAULT_FLOW_DIR = Path("../.claude/hillclimb/agent-answers")
@@ -202,12 +202,11 @@ async def load_sections(session_factory: SessionFactory, headings: set[str]) -> 
 
 @asynccontextmanager
 async def eval_resources(
-    settings: Settings, cases: Sequence[AnswerCase]
+    settings: Settings, cases: Sequence[AnswerCase], *, proxy: bool = False
 ) -> AsyncIterator[EvalResources]:
-    api_key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else None
     async with (
-        AsyncAnthropic(api_key=api_key) as judge_client,
-        AsyncAnthropic(api_key=api_key) as agent_client,
+        create_client(settings, proxy=proxy) as judge_client,
+        create_client(settings, proxy=proxy) as agent_client,
         httpx2.AsyncClient() as github_http,
         database_sessions(settings) as session_factory,
     ):
@@ -342,12 +341,14 @@ async def evaluate(
     concurrency: int,
     timeout_s: float,
     budget: CostBudget,
+    *,
+    proxy: bool = False,
 ) -> None:
     done = writer.done()
     todo = [(case, rep) for case in cases for rep in range(reps) if (case.id, rep) not in done]
     semaphore = asyncio.Semaphore(concurrency)
 
-    async with eval_resources(settings, cases) as resources:
+    async with eval_resources(settings, cases, proxy=proxy) as resources:
 
         async def attempt(case: AnswerCase, rep: int) -> None:
             async with semaphore:
@@ -501,6 +502,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--timeout-s", type=float, default=300.0)
     parser.add_argument("--max-cost-usd", type=float, default=None)
+    parser.add_argument(
+        "--proxy",
+        action="store_true",
+        help="use the Claude proxy from ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN instead of "
+        "PM_COPILOT_ANTHROPIC_API_KEY",
+    )
     args = parser.parse_args(argv)
     if not VARIANT_NAME.match(args.variant):
         parser.error("--variant must be 'baseline' or v<N>")
@@ -522,7 +529,16 @@ def main(argv: list[str] | None = None) -> None:
     settings = get_settings()
     budget = CostBudget(args.max_cost_usd, settings.prompt_cache_ttl)
     asyncio.run(
-        evaluate(settings, cases, writer, args.reps, args.concurrency, args.timeout_s, budget)
+        evaluate(
+            settings,
+            cases,
+            writer,
+            args.reps,
+            args.concurrency,
+            args.timeout_s,
+            budget,
+            proxy=args.proxy,
+        )
     )
     rows, errors = writer.rows(), writer.errors()
     print(format_summary(rows, errors))
