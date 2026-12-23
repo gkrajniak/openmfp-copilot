@@ -75,7 +75,7 @@ facts = [
 [[questions]]
 question = "How do I run Storybook for the web components?"
 expected = [
-  "openmfp/webcomponents > OpenMFP Web Components Library > 🚀 Getting Started with the OpenMFP Web Components Library > Run Storybook for the OpenMFP web components",
+  "openmfp/webcomponents > OpenMFP Web Components Library > 🚀 Getting Started with the OpenMFP Web Components Library > Run Storybook to see the OpenMFP web components rendered in isolation",
 ]
 kind = "docs"
 facts = [
@@ -240,7 +240,7 @@ facts = [
 [[questions]]
 question = "How can I see the UI components rendered in isolation before using them?"
 expected = [
-  "openmfp/webcomponents > OpenMFP Web Components Library > 🚀 Getting Started with the OpenMFP Web Components Library > Run Storybook for the OpenMFP web components",
+  "openmfp/webcomponents > OpenMFP Web Components Library > 🚀 Getting Started with the OpenMFP Web Components Library > Run Storybook to see the OpenMFP web components rendered in isolation",
 ]
 kind = "paraphrase"
 facts = [
