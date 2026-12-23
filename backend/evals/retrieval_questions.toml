@@ -229,6 +229,7 @@ question = "I want to start a fresh Angular or React app that plugs into the por
 expected = [
   "openmfp/create-micro-frontend > @openmfp/create-micro-frontend",
   "openmfp/create-micro-frontend > @openmfp/create-micro-frontend > Install and run create-micro-frontend to scaffold a micro frontend",
+  "openmfp/create-micro-frontend > @openmfp/create-micro-frontend > Supported frameworks for create-micro-frontend (Angular, React, Vue)",
 ]
 kind = "docs"
 facts = [
