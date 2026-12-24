@@ -12,13 +12,20 @@ describe('App', () => {
     expect(html).not.toContain('text-sm">Ask</button>')
   })
 
-  it('leaves out the header and uses a smaller input when embedded', () => {
+  it('leaves out the title and uses a smaller input when embedded', () => {
     const html = renderToStaticMarkup(<App embedded />)
 
     expect(html).not.toContain('Platform Mesh Copilot')
-    expect(html).not.toContain('<header')
     expect(html).toContain('rows="2"')
     expect(html).toContain('Try one of these')
     expect(html).toContain('px-3 py-2 text-sm">Ask</button>')
+  })
+
+  it('shows the text size buttons only when embedded', () => {
+    expect(renderToStaticMarkup(<App />)).not.toContain('Larger text')
+
+    const html = renderToStaticMarkup(<App embedded />)
+    expect(html).toContain('aria-label="Smaller text"')
+    expect(html).toContain('aria-label="Larger text"')
   })
 })
