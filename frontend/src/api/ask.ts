@@ -1,3 +1,4 @@
+import { DEFAULT_API_BASE_URL, resolveApiBaseUrl } from './base-url'
 import { readSse, type SseMessage } from './sse'
 
 export interface Source {
@@ -17,7 +18,10 @@ export type AskEvent =
   | { type: 'done' }
   | { type: 'error'; detail: string }
 
-export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
+export const API_BASE_URL: string = resolveApiBaseUrl(
+  globalThis.location?.search ?? '',
+  import.meta.env.VITE_API_BASE_URL ?? DEFAULT_API_BASE_URL,
+)
 
 export class AskRequestError extends Error {
   readonly status: number

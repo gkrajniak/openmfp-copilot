@@ -102,7 +102,7 @@ The backend reads environment variables with the prefix `PM_COPILOT_`, or the sa
 | `PM_COPILOT_ENVIRONMENT` | `local` | `local`, `test` or `production` |
 | `PM_COPILOT_APP_NAME` | `Platform Mesh Copilot` | Name shown in the API docs and `/health` |
 
-The frontend calls the backend at `http://localhost:8000`; set `VITE_API_BASE_URL` to change it.
+The frontend calls the backend at `http://localhost:8000`; set `VITE_API_BASE_URL` to change it at build time. An `apiBaseUrl` parameter in the page URL, such as `http://localhost:5173/?apiBaseUrl=http://localhost:9000`, overrides both; values that are not `http` or `https` URLs are ignored. Add `embedded=1` for the compact layout used in the Platform Mesh portal dialog.
 
 The default `RAG_TOP_K` of 14 comes from the retrieval eval: with 14 chunks every labeled question gets all the chunks that answer it. Since the `platform-mesh/ui` READMEs were added, 8 chunks leave out one of them. In the answer eval (one run each), 14 chunks raised `facts_covered` from 0.95 ± 0.06 to 0.99 ± 0.03, for about a third more input tokens.
 
