@@ -21,7 +21,11 @@ interface PendingAnswer {
   controller: AbortController
 }
 
-function App() {
+interface AppProps {
+  embedded?: boolean
+}
+
+function App({ embedded = false }: AppProps) {
   const [question, setQuestion] = useState('')
   const [conversation, dispatch] = useReducer(conversationReducer, initialConversation)
   const pending = useRef<PendingAnswer | null>(null)
@@ -32,6 +36,7 @@ function App() {
 
   const streaming = isStreaming(conversation)
   const turnCount = conversation.turns.length
+  const gutter = embedded ? 'px-4' : 'px-8'
 
   useEffect(() => {
     const controller = new AbortController()
@@ -109,28 +114,34 @@ function App() {
 
   return (
     <div className="flex h-dvh flex-col">
-      <header className="border-b border-slate-200">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-8 py-4">
-          <div className="flex flex-col gap-1">
-            <h1 className="text-3xl font-semibold text-slate-900">Platform Mesh Copilot</h1>
-            <p className="text-slate-600">
-              Ask questions about the OpenMFP and Platform Mesh libraries.
-            </p>
+      {(!embedded || turnCount > 0) && (
+        <header className="border-b border-slate-200">
+          <div
+            className={`mx-auto flex max-w-3xl items-center justify-between gap-4 ${gutter} ${embedded ? 'py-2' : 'py-4'}`}
+          >
+            {!embedded && (
+              <div className="flex flex-col gap-1">
+                <h1 className="text-3xl font-semibold text-slate-900">Platform Mesh Copilot</h1>
+                <p className="text-slate-600">
+                  Ask questions about the OpenMFP and Platform Mesh libraries.
+                </p>
+              </div>
+            )}
+            {turnCount > 0 && (
+              <button
+                type="button"
+                onClick={startNewConversation}
+                className="ml-auto shrink-0 rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-100"
+              >
+                New conversation
+              </button>
+            )}
           </div>
-          {turnCount > 0 && (
-            <button
-              type="button"
-              onClick={startNewConversation}
-              className="shrink-0 rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-100"
-            >
-              New conversation
-            </button>
-          )}
-        </div>
-      </header>
+        </header>
+      )}
 
       <main className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-10 px-8 py-6">
+        <div className={`mx-auto flex max-w-3xl flex-col ${embedded ? 'gap-6 py-4' : 'gap-10 py-6'} ${gutter}`}>
           {turnCount === 0 ? (
             <section className="flex flex-col gap-2">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
@@ -157,7 +168,7 @@ function App() {
       </main>
 
       <footer className="border-t border-slate-200">
-        <form onSubmit={submit} className="mx-auto flex max-w-3xl flex-col gap-3 px-8 py-4">
+        <form onSubmit={submit} className={`mx-auto flex max-w-3xl flex-col gap-3 py-4 ${gutter}`}>
           <label htmlFor="question" className="sr-only">
             Question
           </label>
@@ -171,7 +182,7 @@ function App() {
                 event.currentTarget.form?.requestSubmit()
               }
             }}
-            rows={3}
+            rows={embedded ? 2 : 3}
             placeholder={
               turnCount > 0
                 ? 'Ask a follow-up question…'
