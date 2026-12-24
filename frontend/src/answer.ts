@@ -58,6 +58,10 @@ export function answerReducer(state: AnswerState, action: AnswerAction): AnswerS
   }
 }
 
+export function sourceKey(source: Source): string {
+  return `${source.organization}/${source.repository}/${source.source_path}/${source.chunk_index}`
+}
+
 export function shortHeading(source: Source): string {
   const prefix = `${source.organization}/${source.repository} > `
   return source.heading.startsWith(prefix) ? source.heading.slice(prefix.length) : source.heading

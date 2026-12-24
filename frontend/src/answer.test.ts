@@ -7,6 +7,7 @@ import {
   describeToolCall,
   initialAnswer,
   shortHeading,
+  sourceKey,
   type AnswerAction,
 } from './answer'
 
@@ -68,6 +69,19 @@ describe('answerReducer', () => {
 describe('shortHeading', () => {
   it('drops the organization and repository prefix', () => {
     expect(shortHeading(SOURCE)).toBe('Portal Server Library > Build')
+  })
+})
+
+describe('sourceKey', () => {
+  it('tells apart chunks with the same index from different files of one repository', () => {
+    const readme = sourceKey({ ...SOURCE, source_path: 'README', chunk_index: 1 })
+    const docs = sourceKey({ ...SOURCE, source_path: 'docs/setup.md', chunk_index: 1 })
+
+    expect(readme).not.toBe(docs)
+  })
+
+  it('is the same for the same chunk', () => {
+    expect(sourceKey(SOURCE)).toBe(sourceKey({ ...SOURCE }))
   })
 })
 
