@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AnswerText } from './AnswerText'
-import { describeToolCall, shortHeading } from './answer'
+import { describeToolCall, shortHeading, sourceKey } from './answer'
 import type { Turn } from './conversation'
 
 const COPIED_FEEDBACK_MS = 2000
@@ -60,7 +60,7 @@ export function ConversationTurn({ turn }: { turn: Turn }) {
       )}
 
       {answer.error && (
-        <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-800">
+        <p role="alert" className="rounded-lg bg-red-50 px-4 py-2 text-red-800">
           {answer.error}
         </p>
       )}
@@ -73,7 +73,7 @@ export function ConversationTurn({ turn }: { turn: Turn }) {
           </summary>
           <ul className="flex flex-col gap-1 border-t border-slate-200 p-3 text-sm text-slate-700">
             {answer.sources.map((source) => (
-              <li key={`${source.organization}/${source.repository}/${source.chunk_index}`}>
+              <li key={sourceKey(source)}>
                 <span className="font-medium">
                   {source.organization}/{source.repository}
                 </span>{' '}
