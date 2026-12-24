@@ -15,6 +15,14 @@ import {
   threadOf,
 } from './conversation'
 import { ConversationTurn } from './ConversationTurn'
+import {
+  DEFAULT_FONT_SCALE,
+  FONT_SCALE_KEY,
+  isLargestFontScale,
+  isSmallestFontScale,
+  readFontScale,
+  stepFontScale,
+} from './font-scale'
 
 interface PendingAnswer {
   turnId: number
@@ -33,11 +41,15 @@ function App({ embedded = false }: AppProps) {
   const threadEnd = useRef<HTMLDivElement>(null)
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null)
   const [model, setModel] = useState<string | null>(null)
+  const [fontScale, setFontScale] = useState(() =>
+    embedded ? readFontScale(globalThis.localStorage?.getItem(FONT_SCALE_KEY) ?? null) : DEFAULT_FONT_SCALE,
+  )
 
   const streaming = isStreaming(conversation)
   const turnCount = conversation.turns.length
   const gutter = embedded ? 'px-4' : 'px-8'
   const buttonSize = embedded ? 'px-3 py-2 text-sm' : 'px-4 py-2'
+  const secondaryButton = `rounded-lg border border-slate-300 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:text-slate-400 ${buttonSize}`
 
   useEffect(() => {
     const controller = new AbortController()
@@ -49,6 +61,18 @@ function App({ embedded = false }: AppProps) {
       .catch(() => setCatalog(null))
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    if (embedded) {
+      document.documentElement.style.fontSize = `${fontScale * 100}%`
+    }
+  }, [embedded, fontScale])
+
+  function changeFontScale(direction: 1 | -1) {
+    const next = stepFontScale(fontScale, direction)
+    setFontScale(next)
+    localStorage.setItem(FONT_SCALE_KEY, String(next))
+  }
 
   function selectModel(id: string) {
     setModel(id)
@@ -115,31 +139,53 @@ function App({ embedded = false }: AppProps) {
 
   return (
     <div className="flex h-dvh flex-col">
-      {(!embedded || turnCount > 0) && (
-        <header className="border-b border-slate-200">
-          <div
-            className={`mx-auto flex max-w-3xl items-center justify-between gap-4 ${gutter} ${embedded ? 'py-2' : 'py-4'}`}
-          >
-            {!embedded && (
-              <div className="flex flex-col gap-1">
-                <h1 className="text-3xl font-semibold text-slate-900">Platform Mesh Copilot</h1>
-                <p className="text-slate-600">
-                  Ask questions about the OpenMFP and Platform Mesh libraries.
-                </p>
-              </div>
-            )}
-            {turnCount > 0 && (
+      <header className="border-b border-slate-200">
+        <div
+          className={`mx-auto flex max-w-3xl items-center justify-between gap-4 ${gutter} ${embedded ? 'py-2' : 'py-4'}`}
+        >
+          {!embedded && (
+            <div className="flex flex-col gap-1">
+              <h1 className="text-3xl font-semibold text-slate-900">Platform Mesh Copilot</h1>
+              <p className="text-slate-600">
+                Ask questions about the OpenMFP and Platform Mesh libraries.
+              </p>
+            </div>
+          )}
+          {embedded && (
+            <div role="group" aria-label="Text size" className="flex gap-1">
               <button
                 type="button"
-                onClick={startNewConversation}
-                className="ml-auto shrink-0 rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-100"
+                title="Smaller text"
+                aria-label="Smaller text"
+                onClick={() => changeFontScale(-1)}
+                disabled={isSmallestFontScale(fontScale)}
+                className={secondaryButton}
               >
-                New conversation
+                A−
               </button>
-            )}
-          </div>
-        </header>
-      )}
+              <button
+                type="button"
+                title="Larger text"
+                aria-label="Larger text"
+                onClick={() => changeFontScale(1)}
+                disabled={isLargestFontScale(fontScale)}
+                className={secondaryButton}
+              >
+                A+
+              </button>
+            </div>
+          )}
+          {turnCount > 0 && (
+            <button
+              type="button"
+              onClick={startNewConversation}
+              className={`ml-auto shrink-0 ${secondaryButton}`}
+            >
+              New conversation
+            </button>
+          )}
+        </div>
+      </header>
 
       <main className="flex-1 overflow-y-auto">
         <div className={`mx-auto flex max-w-3xl flex-col ${embedded ? 'gap-6 py-4' : 'gap-10 py-6'} ${gutter}`}>
@@ -216,7 +262,7 @@ function App({ embedded = false }: AppProps) {
               <button
                 type="button"
                 onClick={stop}
-                className={`rounded-lg border border-slate-300 font-medium text-slate-700 hover:bg-slate-100 ${buttonSize}`}
+                className={secondaryButton}
               >
                 Stop
               </button>
