@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { askStream, toAskEvent } from './ask'
+import { askStream, portalHeaders, toAskEvent } from './ask'
 
 describe('toAskEvent', () => {
   it('maps every event the backend sends', () => {
@@ -101,5 +101,33 @@ describe('askStream', () => {
 
     const [, init] = fetchMock.mock.calls[0]
     expect(JSON.parse(init.body as string).model).toBe('claude-opus-5-5')
+  })
+
+  it('sends the portal token and workspace with the question', async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init: RequestInit) => new Response('event: done\ndata: {}\n\n'),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const portal = { token: 'id-token', account: { kcpPath: 'root:orgs:sub:a1' } }
+
+    for await (const _event of askStream('Add a node', null, null, undefined, portal)) {
+      continue
+    }
+
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init.headers).toMatchObject({ Authorization: 'Bearer id-token', 'X-PM-Kcp-Path': 'root:orgs:sub:a1' })
+  })
+})
+
+describe('portalHeaders', () => {
+  it('sends the portal token and the kcp workspace path', () => {
+    expect(
+      portalHeaders({ token: 'id-token', account: { kcpPath: 'root:orgs:sub:a1', accountPath: 'a1' } }),
+    ).toEqual({ Authorization: 'Bearer id-token', 'X-PM-Kcp-Path': 'root:orgs:sub:a1' })
+  })
+
+  it('sends nothing outside the portal or when signed out', () => {
+    expect(portalHeaders(null)).toEqual({})
+    expect(portalHeaders({ token: null, account: {} })).toEqual({})
   })
 })
