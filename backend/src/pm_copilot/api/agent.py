@@ -1,12 +1,13 @@
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 import anthropic
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
+from pm_copilot.account.gateway import AccountAccess, InvalidKcpPathError
 from pm_copilot.agent.catalog import MODEL_CATALOG
 from pm_copilot.agent.graph import (
     AgentSources,
@@ -21,6 +22,25 @@ from pm_copilot.ask.service import AnswerUnavailableError
 from pm_copilot.config import ClaudeModel
 
 router = APIRouter(tags=["agent"])
+
+BEARER_PREFIX = "Bearer "
+
+
+def account_access(
+    authorization: Annotated[str | None, Header()] = None,
+    x_pm_kcp_path: Annotated[str | None, Header()] = None,
+) -> AccountAccess | None:
+    if not authorization or not x_pm_kcp_path:
+        return None
+    if not authorization.startswith(BEARER_PREFIX) or not authorization[len(BEARER_PREFIX) :]:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Expected a bearer token")
+    try:
+        return AccountAccess(SecretStr(authorization[len(BEARER_PREFIX) :]), x_pm_kcp_path)
+    except InvalidKcpPathError as error:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error)) from error
+
+
+AccountAccessDep = Annotated[AccountAccess | None, Depends(account_access)]
 
 
 class AgentAskRequest(AskRequest):
@@ -76,9 +96,11 @@ async def agent_models(settings: SettingsDep) -> AgentModelsResponse:
         status.HTTP_502_BAD_GATEWAY: {"description": "No answer"},
     },
 )
-async def agent_ask(request: AgentAskRequest, agent: CopilotAgentDep) -> AgentAskResponse:
+async def agent_ask(
+    request: AgentAskRequest, agent: CopilotAgentDep, account: AccountAccessDep
+) -> AgentAskResponse:
     try:
-        result = await agent.ask(request.question, request.thread_id, request.model)
+        result = await agent.ask(request.question, request.thread_id, request.model, account)
     except ConversationNotFoundError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
     except AnswerUnavailableError as error:
@@ -97,10 +119,12 @@ async def agent_ask(request: AgentAskRequest, agent: CopilotAgentDep) -> AgentAs
 
 @router.post("/agent/ask/stream", response_class=EventSourceResponse)
 async def agent_ask_stream(
-    request: AgentAskRequest, agent: CopilotAgentDep
+    request: AgentAskRequest, agent: CopilotAgentDep, account: AccountAccessDep
 ) -> AsyncIterator[ServerSentEvent]:
     try:
-        async for event in agent.stream(request.question, request.thread_id, request.model):
+        async for event in agent.stream(
+            request.question, request.thread_id, request.model, account
+        ):
             match event:
                 case AgentThread(thread_id=thread_id):
                     yield ServerSentEvent(event="thread", data={"thread_id": str(thread_id)})

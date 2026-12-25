@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, get_args
 
 from pydantic import PositiveInt, PostgresDsn, SecretStr
@@ -36,6 +37,9 @@ class Settings(BaseSettings):
     conversation_token_budget: PositiveInt = 20_000
 
     github_token: SecretStr | None = None
+
+    gateway_url: str = "https://pm.127-0-0-1.sslip.io:31000/gateway/api/clusters/{kcp_path}/graphql"
+    gateway_ca_file: Path | None = None
 
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None

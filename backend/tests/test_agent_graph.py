@@ -16,8 +16,9 @@ from langchain_core.outputs import ChatResult
 from langfuse.langchain import CallbackHandler
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
-from pydantic import Field, PostgresDsn
+from pydantic import Field, PostgresDsn, SecretStr
 
+from pm_copilot.account.gateway import AccountAccess, AccountGateway
 from pm_copilot.agent.checkpoints import postgres_checkpoints
 from pm_copilot.agent.graph import (
     AgentEvent,
@@ -74,9 +75,11 @@ def agent(
     summary_keep_tokens: int = 6_000,
     tracing: LangfuseSpans | None = None,
     model_choices: dict[ClaudeModel, FakeToolCallingModel] | None = None,
+    gateway: httpx2.MockTransport | None = None,
 ) -> CopilotAgent:
     served = readme or httpx2.Response(200, text="# Portal\n")
     http = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: served))
+    gateway_http = httpx2.AsyncClient(transport=gateway or httpx2.MockTransport(no_gateway))
     return CopilotAgent(
         model=model,
         retriever=DocumentChunkRetriever(search=search, k=8),
@@ -89,6 +92,50 @@ def agent(
         langfuse=tracing.langfuse if tracing else untraced_langfuse(),
         callbacks=[CallbackHandler(public_key=tracing.public_key)] if tracing else [],
         model_choices=model_choices,
+        account_gateway=AccountGateway(gateway_http, GATEWAY_URL),
+    )
+
+
+GATEWAY_URL = "https://pm.example/gateway/api/clusters/{kcp_path}/graphql"
+TOKEN = "portal-id-token"
+ACCOUNT = AccountAccess(SecretStr(TOKEN), "root:orgs:sub:a1")
+
+
+def no_gateway(request: httpx2.Request) -> httpx2.Response:
+    raise AssertionError(f"unexpected gateway request {request.url}")
+
+
+@dataclass
+class FakeAccountGateway:
+    response: httpx2.Response = field(
+        default_factory=lambda: httpx2.Response(
+            200,
+            json={
+                "data": {
+                    "ui_platform_mesh_io": {
+                        "v1alpha1": {
+                            "ContentConfigurations": {
+                                "items": [{"metadata": {"name": "httpbin"}, "status": None}]
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    )
+    requests: list[httpx2.Request] = field(default_factory=list)
+
+    def transport(self) -> httpx2.MockTransport:
+        def handle(request: httpx2.Request) -> httpx2.Response:
+            self.requests.append(request)
+            return self.response
+
+        return httpx2.MockTransport(handle)
+
+
+def list_account_content_then(answer: str) -> FakeToolCallingModel:
+    return FakeToolCallingModel(
+        responses=[tool_call("list_account_content", {}), AIMessage(content=answer)]
     )
 
 
@@ -842,3 +889,77 @@ async def test_agent_drops_thinking_blocks_outdated_by_history_edits(
             "block_binding": {"prefix_mismatch_behavior": "drop_block"},
         }
         assert "thinking-binding-controls-2026-08-01" in request.headers["anthropic-beta"]
+
+
+async def test_agent_lists_the_open_account_with_the_user_token() -> None:
+    gateway = FakeAccountGateway()
+    model = list_account_content_then("It has httpbin.")
+
+    answer = await agent(model, FakeSearch(), gateway=gateway.transport()).ask(
+        "What is in this account?", account=ACCOUNT
+    )
+
+    assert answer.answer == "It has httpbin."
+    [request] = gateway.requests
+    assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+    assert "root:orgs:sub:a1" in str(request.url)
+    tool_result = next(m for m in model.calls[1] if isinstance(m, ToolMessage))
+    assert tool_result.content == (
+        "ContentConfigurations in the workspace root:orgs:sub:a1:\n- httpbin: no conditions yet"
+    )
+
+
+async def test_agent_streams_with_the_open_account() -> None:
+    gateway = FakeAccountGateway()
+    model = list_account_content_then("It has httpbin.")
+    copilot = agent(model, FakeSearch(), gateway=gateway.transport())
+
+    events = [event async for event in copilot.stream("What is in a1?", account=ACCOUNT)]
+
+    assert AgentToolCall(name="list_account_content", args={}) in events
+    assert len(gateway.requests) == 1
+
+
+async def test_agent_tells_the_model_when_no_account_is_open() -> None:
+    model = list_account_content_then("Open the assistant on an account page.")
+
+    await agent(model, FakeSearch()).ask("What is in this account?")
+
+    tool_result = next(m for m in model.calls[1] if isinstance(m, ToolMessage))
+    assert "No Platform Mesh account is open" in str(tool_result.content)
+
+
+async def test_agent_tells_the_model_when_the_gateway_refuses_the_token() -> None:
+    gateway = FakeAccountGateway(httpx2.Response(403))
+    model = list_account_content_then("You may not read it.")
+
+    await agent(model, FakeSearch(), gateway=gateway.transport()).ask(
+        "What is in this account?", account=ACCOUNT
+    )
+
+    tool_result = next(m for m in model.calls[1] if isinstance(m, ToolMessage))
+    assert "may not read this account" in str(tool_result.content)
+
+
+async def test_agent_keeps_the_token_out_of_the_conversation_and_the_traces(
+    langfuse_capture: LangfuseSpans,
+) -> None:
+    checkpointer = InMemorySaver()
+    model = list_account_content_then("It has httpbin.")
+    copilot = agent(
+        model,
+        FakeSearch(),
+        checkpointer=checkpointer,
+        tracing=langfuse_capture,
+        gateway=FakeAccountGateway().transport(),
+    )
+
+    answer = await copilot.ask("What is in this account?", account=ACCOUNT)
+
+    saved = await checkpointer.aget_tuple({"configurable": {"thread_id": str(answer.thread_id)}})
+    assert saved is not None
+    assert TOKEN not in repr(saved)
+    spans = langfuse_capture.finished()
+    assert "list_account_content" in {span.name for span in spans}
+    traced = [str(span.attributes) for span in spans]
+    assert not [attributes for attributes in traced if TOKEN in attributes]

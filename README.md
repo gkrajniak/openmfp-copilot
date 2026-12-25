@@ -94,6 +94,8 @@ The backend reads environment variables with the prefix `PM_COPILOT_`, or the sa
 | `PM_COPILOT_RAG_TOP_K` | `14` | Chunks retrieved per question and per `search_docs` call |
 | `PM_COPILOT_CONVERSATION_TOKEN_BUDGET` | `20000` | Input tokens for system prompt, tools, history and question in `/ask`, above which the oldest exchanges are dropped; in `/agent/ask`, the size of a thread above which its older messages are summarized |
 | `PM_COPILOT_GITHUB_TOKEN` | none | GitHub token for ingest, `get_readme` and `get_document`; without it GitHub allows 60 requests per hour, with it 5,000. A fine-grained token with read-only access to public repositories is enough |
+| `PM_COPILOT_GATEWAY_URL` | `https://pm.127-0-0-1.sslip.io:31000/gateway/api/clusters/{kcp_path}/graphql` | The Kubernetes GraphQL gateway of Platform Mesh; `{kcp_path}` becomes the workspace of the account open in the portal. The backend calls it with the user's own token, never with an admin kubeconfig |
+| `PM_COPILOT_GATEWAY_CA_FILE` | none | CA certificate for the gateway's TLS, for example `../../platform-mesh/contrib/tilt/.secret/ca.crt` for the local Tilt cluster |
 | `PM_COPILOT_LANGFUSE_PUBLIC_KEY` | none | Langfuse public key (`pk-lf-...`) from the project's API keys; required |
 | `PM_COPILOT_LANGFUSE_SECRET_KEY` | none | Langfuse secret key (`sk-lf-...`) of the same key pair; required |
 | `PM_COPILOT_LANGFUSE_BASE_URL` | `http://localhost:3000` | Langfuse instance the traces are sent to |
@@ -126,6 +128,8 @@ Interactive docs: http://localhost:8000/docs
 | `POST /mcp` | MCP server over Streamable HTTP, see [MCP server](#mcp-server) |
 
 All question endpoints take `{"question": "..."}` (1–2000 characters) and return 502 when Claude gives no answer or the Claude API fails. `/ask` and `/ask/stream` also take the earlier exchanges of a conversation, oldest first, to answer follow-up questions: `"history": [{"question": "...", "answer": "..."}]`. `/agent/ask` and `/agent/ask/stream` keep the conversation on the server instead: send the `thread_id` of an earlier answer to continue it, or leave it out to start a new one (404, or an `error` event when streaming, for an unknown `thread_id`). They also take an optional `"model"` for that one answer, one of `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2` (422 for any other); without it the agent uses `PM_COPILOT_ANTHROPIC_MODEL`. Each model has its own prompt cache, so the first answer after a switch writes the conversation to the cache again.
+
+In the portal dialog the frontend also sends the user's token as `Authorization: Bearer …` and the workspace of the open account as `X-PM-Kcp-Path` (an organization or account path below `root:orgs`; 400 for any other, 401 for a non-bearer `Authorization`). With both, the agent's `list_account_content` tool lists that workspace's ContentConfigurations and their conditions through `PM_COPILOT_GATEWAY_URL`, with the user's permissions. The token lives only for the request: it is not stored in the conversation and not traced.
 
 ```bash
 curl -s localhost:8000/ask -H 'content-type: application/json' \

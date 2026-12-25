@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import anyio
+import httpx2
 from anthropic import AsyncAnthropic
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
@@ -17,7 +18,7 @@ from langchain.agents.middleware import (
     SummarizationMiddleware,
 )
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
-from langchain.tools import ToolException, tool
+from langchain.tools import ToolException, ToolRuntime, tool
 from langchain_anthropic import ChatAnthropic
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.callbacks import BaseCallbackHandler
@@ -30,6 +31,13 @@ from langchain_core.tools import BaseTool
 from langfuse import Langfuse, LangfuseAgent, propagate_attributes
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from pm_copilot.account.gateway import (
+    AccountAccess,
+    AccountGateway,
+    GatewayAccessDeniedError,
+    GatewayQueryError,
+    format_content_configurations,
+)
 from pm_copilot.ask.models import TextDelta
 from pm_copilot.ask.service import (
     FALLBACK_BETA,
@@ -57,6 +65,12 @@ THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 THINKING = {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
 UNAVAILABLE_STOP_REASONS = ("refusal", "max_tokens")
 SUMMARY_KEEP_TOKENS = 6_000
+LIST_ACCOUNT_CONTENT_TOOL_NAME = "list_account_content"
+NO_ACCOUNT = (
+    "No Platform Mesh account is open: the copilot runs outside the portal or the user is "
+    "signed out. Ask the user to open the AI Assistant on an account page of the portal."
+)
+GATEWAY_ERRORS = (GatewayQueryError, httpx2.HTTPError)
 SUMMARY_SOURCE = "summarization"
 SUMMARY_PROMPT = (
     "You are summarizing the earlier part of a conversation between a developer and the "
@@ -116,6 +130,7 @@ class AgentAnswer:
 @dataclass(frozen=True)
 class AgentContext:
     model: ClaudeModel | None = None
+    account: AccountAccess | None = None
 
 
 class ModelChoiceMiddleware(AgentMiddleware[Any, AgentContext, Any]):
@@ -176,7 +191,9 @@ def question_message(question: str, documents: Sequence[Document]) -> HumanMessa
     return HumanMessage(build_prompt(question, documents), id=str(uuid4()))
 
 
-def build_tools(retriever: BaseRetriever, readmes: ReadmeReader) -> list[BaseTool]:
+def build_tools(
+    retriever: BaseRetriever, readmes: ReadmeReader, account_gateway: AccountGateway | None
+) -> list[BaseTool]:
     @tool(
         SEARCH_DOCS_TOOL_NAME,
         description=(
@@ -224,7 +241,30 @@ def build_tools(retriever: BaseRetriever, readmes: ReadmeReader) -> list[BaseToo
         except ReadmeUnavailableError as error:
             raise ToolException(str(error)) from error
 
-    tools: list[BaseTool] = [search_docs, get_readme, get_document]
+    @tool(
+        LIST_ACCOUNT_CONTENT_TOOL_NAME,
+        description=(
+            "List the ContentConfigurations (extra portal navigation nodes and views) of the "
+            "Platform Mesh account the user has open in the portal, with their conditions. "
+            "It runs with the user's own permissions. Use it when the user asks what the open "
+            "account contains or before proposing a change to it."
+        ),
+    )
+    async def list_account_content(runtime: ToolRuntime[AgentContext]) -> str:
+        access = runtime.context.account
+        if access is None or account_gateway is None:
+            raise ToolException(NO_ACCOUNT)
+        try:
+            items = await account_gateway.list_content_configurations(access)
+        except GatewayAccessDeniedError as error:
+            raise ToolException(
+                "The user may not read this account, or their portal session has expired"
+            ) from error
+        except GATEWAY_ERRORS as error:
+            raise ToolException(f"Reading the account failed: {error}") from error
+        return format_content_configurations(access.kcp_path, items)
+
+    tools: list[BaseTool] = [search_docs, get_readme, get_document, list_account_content]
     for copilot_tool in tools:
         copilot_tool.handle_tool_error = True
     return tools
@@ -279,6 +319,7 @@ class CopilotAgent:
         callbacks: Sequence[BaseCallbackHandler],
         summary_keep_tokens: int = SUMMARY_KEEP_TOKENS,
         model_choices: Mapping[ClaudeModel, BaseChatModel] | None = None,
+        account_gateway: AccountGateway | None = None,
     ) -> None:
         self._retriever = retriever
         self._langfuse = langfuse
@@ -300,7 +341,7 @@ class CopilotAgent:
         ]
         self._graph = create_agent(
             model,
-            tools=build_tools(retriever, readmes),
+            tools=build_tools(retriever, readmes, account_gateway),
             system_prompt=build_system_prompt(libraries),
             middleware=middleware,
             context_schema=AgentContext,
@@ -326,11 +367,15 @@ class CopilotAgent:
         return {**config, "callbacks": self._callbacks}
 
     async def ask(
-        self, question: str, thread_id: UUID | None = None, model: ClaudeModel | None = None
+        self,
+        question: str,
+        thread_id: UUID | None = None,
+        model: ClaudeModel | None = None,
+        account: AccountAccess | None = None,
     ) -> AgentAnswer:
         thread_id = await self._open_thread(thread_id)
         with self._observe_answer(question, thread_id, streaming=False) as observation:
-            answer = await self._answer(question, thread_id, AgentContext(model))
+            answer = await self._answer(question, thread_id, AgentContext(model, account))
             observation.update(output=answer.answer)
             return answer
 
@@ -356,13 +401,19 @@ class CopilotAgent:
         )
 
     async def stream(
-        self, question: str, thread_id: UUID | None = None, model: ClaudeModel | None = None
+        self,
+        question: str,
+        thread_id: UUID | None = None,
+        model: ClaudeModel | None = None,
+        account: AccountAccess | None = None,
     ) -> AsyncIterator[AgentEvent]:
         thread_id = await self._open_thread(thread_id)
         yield AgentThread(thread_id)
         with self._observe_answer(question, thread_id, streaming=True) as observation:
             streamed: list[str] = []
-            async for event in self._stream(question, thread_id, AgentContext(model), streamed):
+            async for event in self._stream(
+                question, thread_id, AgentContext(model, account), streamed
+            ):
                 yield event
             observation.update(output="".join(streamed))
 
