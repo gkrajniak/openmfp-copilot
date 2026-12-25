@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from pm_copilot.account.gateway import AccountAccess
 from pm_copilot.agent.catalog import MODEL_CATALOG
 from pm_copilot.agent.graph import (
     AgentAnswer,
@@ -50,21 +51,32 @@ class FakeAgent:
     error: Exception | None = None
     questions: list[tuple[str, UUID | None]] = field(default_factory=list)
     models: list[ClaudeModel | None] = field(default_factory=list)
+    accounts: list[AccountAccess | None] = field(default_factory=list)
 
     async def ask(
-        self, question: str, thread_id: UUID | None = None, model: ClaudeModel | None = None
+        self,
+        question: str,
+        thread_id: UUID | None = None,
+        model: ClaudeModel | None = None,
+        account: AccountAccess | None = None,
     ) -> AgentAnswer:
         self.questions.append((question, thread_id))
         self.models.append(model)
+        self.accounts.append(account)
         if self.error is not None:
             raise self.error
         return self.answer
 
     async def stream(
-        self, question: str, thread_id: UUID | None = None, model: ClaudeModel | None = None
+        self,
+        question: str,
+        thread_id: UUID | None = None,
+        model: ClaudeModel | None = None,
+        account: AccountAccess | None = None,
     ) -> AsyncIterator[AgentEvent]:
         self.questions.append((question, thread_id))
         self.models.append(model)
+        self.accounts.append(account)
         yield AgentThread(THREAD_ID)
         if self.error is not None:
             raise self.error
@@ -338,3 +350,58 @@ def test_agent_ask_stream_rejects_a_thread_id_that_is_not_a_uuid(
 
     assert response.status_code == 422
     assert fake_agent.questions == []
+
+
+PORTAL_HEADERS = {"Authorization": "Bearer id-token", "X-PM-Kcp-Path": "root:orgs:sub:a1"}
+
+
+@pytest.mark.parametrize("path", ["/agent/ask", "/agent/ask/stream"])
+def test_agent_passes_the_portal_account_to_the_agent(
+    client: TestClient, fake_agent: FakeAgent, path: str
+) -> None:
+    response = client.post(path, json={"question": "What is in a1?"}, headers=PORTAL_HEADERS)
+
+    assert response.status_code == 200
+    [account] = fake_agent.accounts
+    assert account is not None
+    assert account.kcp_path == "root:orgs:sub:a1"
+    assert account.token.get_secret_value() == "id-token"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"Authorization": "Bearer id-token"}, {"X-PM-Kcp-Path": "root:orgs:sub:a1"}],
+)
+def test_agent_runs_without_an_account_when_the_portal_sends_none(
+    client: TestClient, fake_agent: FakeAgent, headers: dict[str, str]
+) -> None:
+    response = client.post("/agent/ask", json={"question": "What is a1?"}, headers=headers)
+
+    assert response.status_code == 200
+    assert fake_agent.accounts == [None]
+
+
+def test_agent_rejects_a_workspace_outside_the_organizations(
+    client: TestClient, fake_agent: FakeAgent
+) -> None:
+    response = client.post(
+        "/agent/ask",
+        json={"question": "What is in it?"},
+        headers={**PORTAL_HEADERS, "X-PM-Kcp-Path": "root:platform-mesh-system"},
+    )
+
+    assert response.status_code == 400
+    assert fake_agent.accounts == []
+
+
+def test_agent_rejects_an_authorization_that_is_not_a_bearer_token(
+    client: TestClient, fake_agent: FakeAgent
+) -> None:
+    response = client.post(
+        "/agent/ask",
+        json={"question": "What is in it?"},
+        headers={**PORTAL_HEADERS, "Authorization": "Basic dXNlcjpwYXNz"},
+    )
+
+    assert response.status_code == 401
+    assert fake_agent.accounts == []

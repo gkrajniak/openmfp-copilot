@@ -1,3 +1,4 @@
+import ssl
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, nullcontext
 from typing import Any
@@ -8,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from pm_copilot.account.gateway import AccountGateway
 from pm_copilot.agent.checkpoints import postgres_checkpoints
 from pm_copilot.agent.graph import CopilotAgent, create_chat_models
 from pm_copilot.agent.retriever import DocumentChunkRetriever
@@ -37,6 +39,12 @@ def create_anthropic_client(settings: Settings) -> AsyncAnthropic:
     )
 
 
+def gateway_tls(settings: Settings) -> ssl.SSLContext | bool:
+    if settings.gateway_ca_file is None:
+        return True
+    return ssl.create_default_context(cafile=settings.gateway_ca_file)
+
+
 def mcp_resources(app: FastAPI, settings: Settings) -> ServerResources:
     return ServerResources(
         readmes=ReadmeReader(app.state.github_client, KNOWN_LIBRARIES),
@@ -55,6 +63,7 @@ def create_copilot_agent(
         model_choices=models,
         retriever=DocumentChunkRetriever(search=search, k=settings.rag_top_k),
         readmes=ReadmeReader(app.state.github_client, KNOWN_LIBRARIES),
+        account_gateway=app.state.account_gateway,
         libraries=KNOWN_LIBRARIES,
         checkpointer=checkpointer,
         summary_trigger_tokens=settings.conversation_token_budget,
@@ -74,12 +83,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with (
                 create_anthropic_client(settings) as anthropic_client,
                 httpx2.AsyncClient() as github_http,
+                httpx2.AsyncClient(verify=gateway_tls(settings)) as gateway_http,
                 database_sessions(settings) as session_factory,
                 postgres_checkpoints(settings.database_url) as checkpointer,
             ):
                 app.state.langfuse = langfuse
                 app.state.anthropic_client = anthropic_client
                 app.state.github_client = GitHubClient(github_http, settings.github_token)
+                app.state.account_gateway = AccountGateway(gateway_http, settings.gateway_url)
                 app.state.session_factory = session_factory
                 app.state.embedder = create_embedder(settings)
                 app.state.copilot_agent = create_copilot_agent(app, settings, checkpointer)
