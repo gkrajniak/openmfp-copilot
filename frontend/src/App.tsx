@@ -23,6 +23,7 @@ import {
   readFontScale,
   stepFontScale,
 } from './font-scale'
+import { usePortalContext } from './portal/usePortalContext'
 
 interface PendingAnswer {
   turnId: number
@@ -34,6 +35,7 @@ interface AppProps {
 }
 
 function App({ embedded = false }: AppProps) {
+  const portal = usePortalContext(embedded)
   const [question, setQuestion] = useState('')
   const [conversation, dispatch] = useReducer(conversationReducer, initialConversation)
   const pending = useRef<PendingAnswer | null>(null)
@@ -118,7 +120,7 @@ function App({ embedded = false }: AppProps) {
     dispatch({ type: 'ask', turnId, question: text, modelName })
     setQuestion('')
     try {
-      for await (const askEvent of askStream(text, threadId, model, controller.signal)) {
+      for await (const askEvent of askStream(text, threadId, model, controller.signal, portal)) {
         dispatch({ type: 'answer', turnId, action: askEvent })
       }
       dispatch({ type: 'answer', turnId, action: { type: 'ended' } })

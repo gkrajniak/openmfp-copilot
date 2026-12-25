@@ -1,4 +1,5 @@
 import { DEFAULT_API_BASE_URL, resolveApiBaseUrl } from './base-url'
+import type { PortalContext } from '../portal/messages'
 import { readSse, type SseMessage } from './sse'
 
 export interface Source {
@@ -54,15 +55,29 @@ export function toAskEvent(message: SseMessage): AskEvent | undefined {
   }
 }
 
+export const KCP_PATH_HEADER = 'X-PM-Kcp-Path'
+
+export function portalHeaders(portal: PortalContext | null): Record<string, string> {
+  const headers: Record<string, string> = {}
+  if (portal?.token) {
+    headers.Authorization = `Bearer ${portal.token}`
+  }
+  if (portal?.account.kcpPath) {
+    headers[KCP_PATH_HEADER] = portal.account.kcpPath
+  }
+  return headers
+}
+
 export async function* askStream(
   question: string,
   threadId: string | null,
   model: string | null = null,
   signal?: AbortSignal,
+  portal: PortalContext | null = null,
 ): AsyncGenerator<AskEvent> {
   const response = await fetch(`${API_BASE_URL}/agent/ask/stream`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...portalHeaders(portal) },
     body: JSON.stringify({ question, thread_id: threadId, model }),
     signal,
   })
